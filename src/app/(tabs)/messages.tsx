@@ -16,6 +16,7 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -57,29 +58,44 @@ export default function MessagesScreen() {
   // ✅ Uses useMessages hook — no raw service call in the screen
   const { data: messages, isLoading, isError, refetch } = useMessages(userId);
 
+  const handleSecurityInfo = () => {
+    Alert.alert(
+      'End-to-End Encrypted',
+      'Your secret messages are securely encrypted on your device. Only your designated recipients will be able to decrypt them if an authorized release is triggered.',
+      [{ text: 'OK' }],
+    );
+  };
+
   return (
     <SafeAreaView style={styles.safe}>
-      {/* ── Header ────────────────────────────────────────────────────────── */}
-      <View style={styles.header}>
-        <Text style={styles.title}>Secret messages</Text>
-        <TouchableOpacity
-          style={styles.fab}
-          onPress={() => router.push('/message/new/step-1')}
-          activeOpacity={0.85}
-          accessibilityLabel="Add new message"
-          accessibilityRole="button"
-        >
-          <Ionicons name="add" size={26} color={colors.white} />
-        </TouchableOpacity>
-      </View>
-
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.subtitle}>
-          Kept safe and shared only if your full check-in plan completes.
-        </Text>
+        {/* ── Top Bar: Tag Badge & Lock Button ────────────────────────────── */}
+        <View style={styles.topBar}>
+          <View style={styles.tagBadge}>
+            <Text style={styles.tagBadgeText}>FOR WHAT MATTERS</Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.lockBtn}
+            onPress={handleSecurityInfo}
+            activeOpacity={0.8}
+            accessibilityLabel="End-to-end encryption info"
+            accessibilityRole="button"
+          >
+            <Ionicons name="lock-closed-outline" size={20} color={colors.brand[900]} />
+          </TouchableOpacity>
+        </View>
+
+        {/* ── Hero Section ───────────────────────────────────────────────── */}
+        <View style={styles.heroSection}>
+          <Text style={styles.heroTitle}>Words, kept{'\n'}for the right time.</Text>
+          <Text style={styles.heroSubtitle}>
+            Private messages and instructions for the people you choose.
+          </Text>
+        </View>
 
         {/* ── Loading ──────────────────────────────────────────────────────── */}
         {isLoading && (
@@ -198,40 +214,66 @@ export default function MessagesScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.sky.bg },
 
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing[5],
-    paddingTop: spacing[4],
-    paddingBottom: spacing[4],
-  },
-  title: {
-    fontSize: fontSizes['2xl'],
-    fontWeight: fontWeights.extrabold,
-    color: colors.brand[900],
-    letterSpacing: -0.5,
-  },
-  fab: {
-    width: 48, height: 48,
-    borderRadius: radii.full,
-    backgroundColor: colors.brand[700],
-    alignItems: 'center', justifyContent: 'center',
-    shadowColor: colors.brand[800],
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.28, shadowRadius: 10, elevation: 6,
-  },
-
   scrollContent: {
     paddingHorizontal: spacing[5],
+    paddingTop: spacing[2],
     paddingBottom: spacing[10],
     gap: spacing[5],
   },
 
-  subtitle: {
+  // Top Bar
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: spacing[2],
+    paddingBottom: spacing[1],
+  },
+  tagBadge: {
+    paddingHorizontal: spacing[4],
+    paddingVertical: 7,
+    borderRadius: radii.full,
+    backgroundColor: colors.white,
+    borderWidth: 1.5,
+    borderColor: colors.brand[200],
+    alignSelf: 'flex-start',
+  },
+  tagBadgeText: {
+    fontSize: 11,
+    fontWeight: fontWeights.extrabold,
+    color: colors.brand[800],
+    letterSpacing: 1.4,
+    textTransform: 'uppercase',
+  },
+  lockBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.full,
+    backgroundColor: colors.white,
+    borderWidth: 1.5,
+    borderColor: colors.brand[200],
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.subtle,
+  },
+
+  // Hero Section
+  heroSection: {
+    gap: spacing[2],
+    paddingTop: spacing[1],
+  },
+  heroTitle: {
+    fontSize: 34,
+    fontWeight: fontWeights.extrabold,
+    color: colors.brand[900],
+    letterSpacing: -0.6,
+    lineHeight: 40,
+  },
+  heroSubtitle: {
     fontSize: fontSizes.md,
-    color: colors.grey[500],
-    lineHeight: fontSizes.md * 1.5,
+    color: colors.grey[600],
+    lineHeight: 22,
+    fontWeight: fontWeights.regular,
   },
 
   // Loading / Error

@@ -18,24 +18,17 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Circle } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useProfile, setLastUserRole } from '@/features/auth';
-import { useLatestCheckIn, useRecordCheckIn, isCheckedInToday, nextCheckInDue } from '@/features/checkin';
+import { useLatestCheckIn, useRecordCheckIn, isCheckedInToday } from '@/features/checkin';
 import { useCaregivers, useCaregiverWatch } from '@/features/contacts';
-import { timeBasedGreeting } from '@/utils';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const WIDGET_SIZE = Math.min(SCREEN_WIDTH * 0.72, 276);
-const HALO_SIZE = WIDGET_SIZE;
-const RING_SIZE = Math.round(WIDGET_SIZE * 0.89);
-const STROKE_WIDTH = 12;
-const RADIUS = (RING_SIZE - STROKE_WIDTH) / 2;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
-const BUTTON_SIZE = Math.round(RING_SIZE * 0.78);
+const OUTER_RING_SIZE = Math.min(SCREEN_WIDTH * 0.68, 252);
+const INNER_BUTTON_SIZE = Math.round(OUTER_RING_SIZE * 0.82);
 
 export default function HomeScreen() {
   // §6: read user.id once from auth context; pass into all hooks
@@ -67,8 +60,41 @@ export default function HomeScreen() {
   const displayName      = profile?.name?.trim().split(' ')[0] ?? null;
   const checkedIn        = isCheckedInToday(latestCheckIn?.checked_in_at);
   const frequencyDays    = profile?.check_in_frequency_days ?? 1;
-  const dueIn            = nextCheckInDue(latestCheckIn?.checked_in_at ?? null, frequencyDays);
-  const primaryCaregiver = caregivers?.[0] ?? null;
+
+  const todayFormatted = new Date()
+    .toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    })
+    .toUpperCase();
+
+  const formatLastCheckInDate = (isoStr?: string | null) => {
+    if (!isoStr) return null;
+    const d = new Date(isoStr);
+    const now = new Date();
+    const isCurrentYear = d.getFullYear() === now.getFullYear();
+    return d.toLocaleDateString('en-US', {
+      month: 'long',
+      day: 'numeric',
+      ...(isCurrentYear ? {} : { year: 'numeric' }),
+    });
+  };
+
+  const lastCheckInDateStr = formatLastCheckInDate(latestCheckIn?.checked_in_at);
+
+  const formatTimeSnippet = (timeStr?: string | null) => {
+    if (!timeStr) return '9:00 AM';
+    const parts = timeStr.split(':');
+    const rawH = parseInt(parts[0] || '9', 10);
+    const m = parts[1] || '00';
+    const p = rawH >= 12 ? 'PM' : 'AM';
+    let h12 = rawH % 12;
+    if (h12 === 0) h12 = 12;
+    return `${h12}:${m} ${p}`;
+  };
+
+  const userGreeting = displayName ? `${displayName}, how are you today?` : 'How are you today?';
 
   useEffect(() => {
     if (checkedIn) return;
@@ -119,161 +145,97 @@ export default function HomeScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* ── Header ──────────────────────────────────────────────────────── */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.greeting}>{timeBasedGreeting()}</Text>
-            <Text style={styles.name}>Hey, {displayName ?? 'there'} 👋</Text>
-          </View>
-          <TouchableOpacity
-            style={styles.avatarBtn}
-            onPress={() => router.push('/(tabs)/settings')}
-            accessibilityLabel="Profile settings"
-          >
-            <Text style={styles.avatarIcon}>◎</Text>
-          </TouchableOpacity>
+        {/* ── Top Bar ──────────────────────────────────────────────────────── */}
+        <View style={styles.topBar}>
+          <Text style={styles.brandTitle}>PearTap</Text>
         </View>
 
-        {/* ── Check-in Card (Matches new mockup, no mascot) ───────────────── */}
-        <View style={styles.checkInCard}>
-          {/* Top Status */}
-          <Text style={[styles.statusText, checkedIn && styles.statusTextDone]}>
-            {checkedIn ? 'CHECKED IN' : 'NOT CHECKED IN'}
-          </Text>
+        {/* ── Headline Section ────────────────────────────────────────────── */}
+        <View style={styles.headlineSection}>
+          <Text style={styles.dateLabel}>{todayFormatted}</Text>
+          <Text style={styles.heroTitle}>A little moment{'\n'}for yourself.</Text>
+          <Text style={styles.heroSubtitle}>{userGreeting}</Text>
+        </View>
 
-          {/* Central Circular Button Widget */}
-          <View style={styles.widgetWrapper}>
-            {/* Outer soft halo */}
-            <Animated.View
-              style={[
-                styles.outerHalo,
-                checkedIn ? styles.outerHaloDone : { transform: [{ scale: pulseAnim }] },
-              ]}
-            />
-
-            {/* SVG Ring Track & Progress Arc */}
-            <Svg width={RING_SIZE} height={RING_SIZE} style={styles.svgRing}>
-              {/* Background Track Circle */}
-              <Circle
-                cx={RING_SIZE / 2}
-                cy={RING_SIZE / 2}
-                r={RADIUS}
-                stroke={checkedIn ? colors.surface.successTrack : colors.surface.infoTrack}
-                strokeWidth={STROKE_WIDTH}
-                fill="none"
-              />
-              {/* Active Blue Progress Arc */}
-              <Circle
-                cx={RING_SIZE / 2}
-                cy={RING_SIZE / 2}
-                r={RADIUS}
-                stroke={checkedIn ? colors.success : colors.accent.hero}
-                strokeWidth={STROKE_WIDTH}
-                strokeDasharray={`${CIRCUMFERENCE} ${CIRCUMFERENCE}`}
-                strokeDashoffset={CIRCUMFERENCE * (1 - (checkedIn ? 1 : 0.42))}
-                strokeLinecap="round"
-                fill="none"
-                transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
-              />
-            </Svg>
-
-            {/* Main Tap Button */}
+        {/* ── Central Circular Button Widget ──────────────────────────────── */}
+        <View style={styles.widgetWrapper}>
+          {/* Outer concentric halo ring */}
+          <Animated.View
+            style={[
+              styles.outerRing,
+              checkedIn ? styles.outerRingDone : { transform: [{ scale: pulseAnim }] },
+            ]}
+          >
+            {/* Inner Tap Button */}
             <Animated.View style={{ transform: [{ scale }] }}>
               <TouchableOpacity
                 style={[styles.checkInBtn, checkedIn && styles.checkInBtnDone]}
                 onPress={handleCheckIn}
                 activeOpacity={0.88}
                 accessibilityRole="button"
-                accessibilityLabel={checkedIn ? 'Checked in' : 'Tap to check in'}
+                accessibilityLabel={checkedIn ? 'Checked in' : 'I’m okay, tap to check in'}
                 disabled={checkedIn || checkInMutation.isPending || (isCheckInLoading && !latestCheckIn)}
               >
                 {checkInMutation.isPending || (isCheckInLoading && !latestCheckIn) ? (
-                  <ActivityIndicator color={colors.white} size="large" />
+                  <ActivityIndicator color={colors.brand[600]} size="large" />
                 ) : checkedIn ? (
                   <View style={styles.btnContent}>
-                    <Ionicons name="checkmark-sharp" size={38} color={colors.white} />
-                    <Text style={styles.btnCheckedText}>Checked in</Text>
+                    <Ionicons name="checkmark-circle-outline" size={46} color={colors.success} />
+                    <Text style={[styles.btnTitle, styles.btnTitleDone]}>I’m okay</Text>
+                    <Text style={styles.btnSubtextDone}>Checked in</Text>
                   </View>
                 ) : (
                   <View style={styles.btnContent}>
-                    <Text style={styles.btnText}>Tap to</Text>
-                    <Text style={styles.btnText}>check in</Text>
+                    <Ionicons name="heart-outline" size={44} color={colors.brand[600]} />
+                    <Text style={styles.btnTitle}>I’m okay</Text>
+                    <Text style={styles.btnSubtext}>Tap to check in</Text>
                   </View>
                 )}
               </TouchableOpacity>
             </Animated.View>
+          </Animated.View>
+        </View>
+
+        {/* ── Caption ─────────────────────────────────────────────────────── */}
+        <View style={styles.captionContainer}>
+          {!checkedIn ? (
+            <>
+              <Text style={styles.dueAlertTitle}>
+                {lastCheckInDateStr
+                  ? `Please hurry. Your last check-in was on ${lastCheckInDateStr}.`
+                  : 'Please hurry. You have not checked in yet.'}
+              </Text>
+              <Text style={styles.captionSub}>No alert is sent when you check in.</Text>
+            </>
+          ) : (
+            <>
+              <Text style={styles.captionTitle}>One tap. Then back to your day.</Text>
+              <Text style={styles.captionSub}>No alert is sent when you check in.</Text>
+            </>
+          )}
+        </View>
+
+        {/* ── Rhythm Summary Card ─────────────────────────────────────────── */}
+        <TouchableOpacity
+          style={styles.rhythmCard}
+          onPress={() => router.push('/settings/rhythm')}
+          activeOpacity={0.85}
+          accessibilityLabel="Check-in rhythm and reminder time"
+        >
+          <View style={styles.rhythmCol}>
+            <Text style={styles.rhythmColLabel}>Your rhythm</Text>
+            <Text style={styles.rhythmColValue}>
+              {frequencyDays === 1 ? 'Every day' : `Every ${frequencyDays} days`}
+            </Text>
           </View>
-
-          {/* Bottom Due Info */}
-          <Text style={styles.dueText}>
-            {checkedIn
-              ? `Next check-in due in ${dueIn}`
-              : dueIn === 'overdue'
-                ? 'Check-in overdue — tap above!'
-                : `Due in ${dueIn}`}
-          </Text>
-        </View>
-
-        {/* ── Info cards ──────────────────────────────────────────────────── */}
-        <View style={styles.cardsRow}>
-          {/* Caregiver card */}
-          <TouchableOpacity
-            style={styles.card}
-            activeOpacity={0.85}
-            accessibilityLabel={`Your caregiver: ${primaryCaregiver?.name ?? 'Not set'}`}
-          >
-            <View style={styles.cardIconWrap}>
-              <Text style={styles.cardIcon}>◎</Text>
-            </View>
-            <View style={styles.cardContent}>
-              <Text style={styles.cardLabel}>Caregiver</Text>
-              {primaryCaregiver ? (
-                <View style={styles.cardValueRow}>
-                  <Text style={styles.cardValue} numberOfLines={1}>
-                    {primaryCaregiver.name}
-                  </Text>
-                  <View style={[
-                    styles.statusDot,
-                    primaryCaregiver.status === 'accepted'
-                      ? styles.statusDotActive
-                      : styles.statusDotPending,
-                  ]} />
-                </View>
-              ) : (
-                <Text style={[styles.cardValue, { color: colors.grey[400] }]}>
-                  Not set
-                </Text>
-              )}
-            </View>
-          </TouchableOpacity>
-
-          {/* Messages card */}
-          <TouchableOpacity
-            style={styles.card}
-            onPress={() => router.push('/(tabs)/messages')}
-            activeOpacity={0.85}
-            accessibilityLabel="Messages"
-          >
-            <View style={[styles.cardIconWrap, styles.cardIconWarmWrap]}>
-              <Text style={styles.cardIcon}>♡</Text>
-            </View>
-            <View style={styles.cardContent}>
-              <Text style={styles.cardLabel}>Messages</Text>
-              <Text style={styles.cardValue}>My letters</Text>
-            </View>
-            <Text style={styles.cardChevron}>›</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* ── Protection banner ────────────────────────────────────────────── */}
-        <View style={styles.protectionBanner}>
-          <Text style={styles.protectionIcon}>⊙</Text>
-          <Text style={styles.protectionText}>
-            {primaryCaregiver
-              ? `${primaryCaregiver.name} is watching over you.`
-              : 'Add a caregiver to activate your protection.'}
-          </Text>
-        </View>
+          <View style={styles.rhythmDivider} />
+          <View style={styles.rhythmCol}>
+            <Text style={styles.rhythmColLabel}>Reminder</Text>
+            <Text style={styles.rhythmColValue}>
+              {formatTimeSnippet(profile?.reminder_time)}
+            </Text>
+          </View>
+        </TouchableOpacity>
 
         {/* ── Check-in error ───────────────────────────────────────────────── */}
         {checkInMutation.isError && (
@@ -291,167 +253,171 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.sky.bg },
   scrollContent: {
-    paddingHorizontal: spacing[5],
+    paddingHorizontal: spacing[6],
     paddingBottom: spacing[8],
-    gap: spacing[6],
-    alignItems: 'center',
-  },
-
-  // Header
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    width: '100%',
-    paddingTop: spacing[3],
-  },
-  greeting: { fontSize: fontSizes.sm, color: colors.grey[500], fontWeight: fontWeights.medium },
-  name: { fontSize: fontSizes['3xl'], fontWeight: fontWeights.extrabold, color: colors.brand[900], letterSpacing: -0.8 },
-  avatarBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: radii.full,
-    backgroundColor: colors.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadows.subtle,
-  },
-  avatarIcon: { fontSize: fontSizes.xl, color: colors.grey[500] },
-
-  // Check-in card & circular widget (Solid white card)
-  checkInCard: {
-    width: '100%',
-    backgroundColor: colors.white,
-    borderRadius: 32,
-    paddingVertical: spacing[6],
-    paddingHorizontal: spacing[4],
-    alignItems: 'center',
-    justifyContent: 'center',
     gap: spacing[4],
-    ...shadows.subtle,
+    alignItems: 'center',
   },
-  statusText: {
-    fontSize: 15,
+
+  // Top Bar
+  topBar: {
+    width: '100%',
+    paddingTop: spacing[2],
+  },
+  brandTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: colors.brand[900],
+    letterSpacing: -0.5,
+  },
+
+  // Headline
+  headlineSection: {
+    width: '100%',
+    gap: 6,
+    marginTop: spacing[1],
+  },
+  dateLabel: {
+    fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 1.4,
-    color: colors.accent.textMuted,
+    color: colors.grey[500],
+    letterSpacing: 1.2,
     textTransform: 'uppercase',
   },
-  statusTextDone: {
-    color: colors.surface.successText,
+  heroTitle: {
+    fontSize: 34,
+    lineHeight: 40,
+    fontWeight: '800',
+    color: colors.brand[900],
+    letterSpacing: -0.6,
   },
+  heroSubtitle: {
+    fontSize: fontSizes.md,
+    lineHeight: 22,
+    color: colors.grey[600],
+    marginTop: 2,
+  },
+
+  // Circular Button Widget
   widgetWrapper: {
-    width: HALO_SIZE,
-    height: HALO_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: spacing[1],
+    marginVertical: spacing[2],
   },
-  outerHalo: {
-    position: 'absolute',
-    width: HALO_SIZE,
-    height: HALO_SIZE,
-    borderRadius: HALO_SIZE / 2,
-    backgroundColor: colors.surface.infoLight,
+  outerRing: {
+    width: OUTER_RING_SIZE,
+    height: OUTER_RING_SIZE,
+    borderRadius: OUTER_RING_SIZE / 2,
+    backgroundColor: 'rgba(219, 239, 254, 0.45)',
+    borderWidth: 1.5,
+    borderColor: colors.brand[100],
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  outerHaloDone: {
+  outerRingDone: {
     backgroundColor: colors.surface.successLight,
-  },
-  svgRing: {
-    position: 'absolute',
+    borderColor: colors.surface.successBorder,
   },
   checkInBtn: {
-    width: BUTTON_SIZE,
-    height: BUTTON_SIZE,
-    borderRadius: BUTTON_SIZE / 2,
-    backgroundColor: colors.accent.hero,
+    width: INNER_BUTTON_SIZE,
+    height: INNER_BUTTON_SIZE,
+    borderRadius: INNER_BUTTON_SIZE / 2,
+    backgroundColor: colors.white,
+    borderWidth: 1.5,
+    borderColor: colors.brand[200],
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: colors.accent.hero,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.35,
-    shadowRadius: 16,
-    elevation: 8,
+    ...shadows.card,
   },
   checkInBtnDone: {
-    backgroundColor: colors.success,
-    shadowColor: colors.success,
+    borderColor: colors.surface.successBorder,
+    backgroundColor: colors.white,
   },
   btnContent: {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  btnText: {
-    fontSize: 27,
+  btnTitle: {
+    fontSize: 25,
     fontWeight: '800',
-    color: colors.white,
-    textAlign: 'center',
+    color: colors.brand[900],
     letterSpacing: -0.5,
-    lineHeight: 33,
+    marginTop: 4,
   },
-  btnCheckedText: {
-    fontSize: fontSizes.lg,
-    fontWeight: fontWeights.bold,
-    color: colors.white,
-    textAlign: 'center',
+  btnTitleDone: {
+    color: colors.surface.successText,
+  },
+  btnSubtext: {
+    fontSize: fontSizes.sm,
+    fontWeight: fontWeights.medium,
+    color: colors.brand[600],
     marginTop: 2,
   },
-  dueText: {
-    fontSize: 19,
-    fontWeight: fontWeights.bold,
-    color: colors.accent.navy,
-    letterSpacing: -0.3,
+  btnSubtextDone: {
+    fontSize: fontSizes.sm,
+    fontWeight: fontWeights.medium,
+    color: colors.surface.successDark,
+    marginTop: 2,
+  },
+
+  // Caption
+  captionContainer: {
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing[4],
+  },
+  dueAlertTitle: {
+    fontSize: 15,
+    fontWeight: fontWeights.semibold,
+    color: colors.brand[900],
+    textAlign: 'center',
+    lineHeight: 21,
+  },
+  captionTitle: {
+    fontSize: 15,
+    fontWeight: fontWeights.medium,
+    color: colors.grey[700],
+    textAlign: 'center',
+  },
+  captionSub: {
+    fontSize: fontSizes.xs,
+    color: colors.grey[500],
     textAlign: 'center',
   },
 
-  // Cards
-  cardsRow: { flexDirection: 'row', gap: spacing[3], width: '100%' },
-  card: {
-    flex: 1,
+  // Rhythm Card
+  rhythmCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing[3],
+    width: '100%',
     backgroundColor: colors.white,
     borderRadius: radii.xl,
-    padding: spacing[4],
+    paddingVertical: spacing[4],
+    paddingHorizontal: spacing[5],
+    borderWidth: 1,
+    borderColor: colors.brand[100],
+    marginTop: spacing[2],
     ...shadows.card,
   },
-  cardIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: radii.lg,
-    backgroundColor: colors.brand[100],
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardIconWarmWrap: { backgroundColor: colors.avatar.orange.bg },
-  cardIcon: { fontSize: fontSizes.lg, color: colors.brand[600] },
-  cardContent: { flex: 1 },
-  cardLabel: { fontSize: fontSizes.xs, color: colors.grey[400], fontWeight: fontWeights.medium },
-  cardValueRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
-  cardValue: { fontSize: fontSizes.sm, fontWeight: fontWeights.bold, color: colors.brand[900] },
-  statusDot: { width: 7, height: 7, borderRadius: 4 },
-  statusDotActive: { backgroundColor: colors.success },
-  statusDotPending: { backgroundColor: colors.grey[300] },
-  cardChevron: { fontSize: fontSizes.lg, color: colors.grey[300] },
-
-  // Protection banner
-  protectionBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing[3],
-    backgroundColor: colors.white,
-    borderRadius: radii.xl,
-    padding: spacing[4],
-    width: '100%',
-    ...shadows.subtle,
-  },
-  protectionIcon: { fontSize: fontSizes.xl, color: colors.brand[600] },
-  protectionText: {
+  rhythmCol: {
     flex: 1,
-    fontSize: fontSizes.sm,
-    color: colors.brand[800],
+    gap: 4,
+  },
+  rhythmColLabel: {
+    fontSize: fontSizes.xs,
+    color: colors.grey[500],
     fontWeight: fontWeights.medium,
+  },
+  rhythmColValue: {
+    fontSize: fontSizes.md,
+    fontWeight: fontWeights.bold,
+    color: colors.brand[900],
+  },
+  rhythmDivider: {
+    width: 1,
+    height: 36,
+    backgroundColor: colors.brand[100],
+    marginHorizontal: spacing[4],
   },
 
   // Error
