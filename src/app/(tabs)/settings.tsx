@@ -85,9 +85,6 @@ export default function SettingsScreen() {
   const { data: profile, isLoading: profileLoading } = useProfile();
   const signOutMutation = useSignOut();
 
-  const [pushEnabled, setPushEnabled] = useState(true);
-  const [emailEnabled, setEmailEnabled] = useState(true);
-  const [biometricEnabled, setBiometricEnabled] = useState(false);
   const [editNameVisible, setEditNameVisible] = useState(false);
   const [nameInput, setNameInput] = useState('');
 
@@ -112,10 +109,6 @@ export default function SettingsScreen() {
       },
     );
   };
-
-  // Frequency sublabel
-  const freqDays = profile?.check_in_frequency_days ?? 1;
-  const freqLabel = freqDays === 1 ? 'Every 24 hours' : `Every ${freqDays} days`;
 
   const handleLogout = () => {
     Alert.alert(
@@ -187,72 +180,10 @@ export default function SettingsScreen() {
           <Ionicons name="chevron-forward" size={16} color={colors.grey[300]} />
         </TouchableOpacity>
 
-        {/* ── Check-in ──────────────────────────────────────────────────────  */}
-        <SectionGroup
-          title="Check-in"
-          rows={[
-            {
-              type: 'link',
-              icon: 'time-outline',
-              iconColor: colors.brand[600],
-              iconBg: colors.brand[100],
-              label: 'Check-in frequency',
-              sublabel: freqLabel,
-              onPress: () => {},
-            },
-            {
-              type: 'link',
-              icon: 'calendar-outline',
-              iconColor: colors.brand[600],
-              iconBg: colors.brand[100],
-              label: 'Escalation timing',
-              sublabel: 'After full check-in plan',
-              onPress: () => {},
-            },
-          ]}
-        />
-
-        {/* ── Notifications ─────────────────────────────────────────────────  */}
-        <SectionGroup
-          title="Notifications"
-          rows={[
-            {
-              type: 'toggle',
-              icon: 'notifications-outline',
-              iconColor: colors.avatar.violet.text,
-              iconBg: colors.avatar.violet.bg,
-              label: 'Push notifications',
-              sublabel: 'Check-in reminders & alerts',
-              value: pushEnabled,
-              onToggle: setPushEnabled,
-            },
-            {
-              type: 'toggle',
-              icon: 'mail-outline',
-              iconColor: colors.info,
-              iconBg: colors.surface.infoLight,
-              label: 'Email notifications',
-              sublabel: 'Backup when push is unavailable',
-              value: emailEnabled,
-              onToggle: setEmailEnabled,
-            },
-          ]}
-        />
-
-        {/* ── Privacy ───────────────────────────────────────────────────────  */}
+        {/* ── Privacy & Security ──────────────────────────────────────────  */}
         <SectionGroup
           title="Privacy & Security"
           rows={[
-            {
-              type: 'toggle',
-              icon: 'finger-print-outline',
-              iconColor: colors.success,
-              iconBg: colors.avatar.green.bg,
-              label: 'Face ID / Biometrics',
-              sublabel: 'Lock app on background',
-              value: biometricEnabled,
-              onToggle: setBiometricEnabled,
-            },
             {
               type: 'link',
               icon: 'lock-closed-outline',

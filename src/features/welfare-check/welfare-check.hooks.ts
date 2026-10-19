@@ -4,12 +4,14 @@
  * Security (§6): query keys live here, never in the screen.
  * The userId from AuthContext is passed in; never fetched inside the hook.
  */
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   getPendingWelfareCheck,
   submitWelfareCheck,
   type WelfareDecision,
 } from './welfare-check.service';
+import { caregiverKeys } from '@/features/contacts/caregivers.hooks';
+import { checkInKeys } from '@/features/checkin/checkin.service';
 
 // ── Query keys ─────────────────────────────────────────────────────────────────
 
@@ -47,6 +49,8 @@ export function usePendingWelfareCheck(
  *   mutate({ confirmationId, decision: 'person_okay' });
  */
 export function useSubmitWelfareCheck(caregiverUserId: string) {
+  const queryClient = useQueryClient();
+
   return useMutation({
     mutationFn: ({
       confirmationId,
@@ -55,5 +59,11 @@ export function useSubmitWelfareCheck(caregiverUserId: string) {
       confirmationId: string;
       decision: WelfareDecision;
     }) => submitWelfareCheck(caregiverUserId, confirmationId, decision),
+    onSuccess: () => {
+      // Invalidate queries so caregiver-home immediately updates to "Checked in"
+      queryClient.invalidateQueries({ queryKey: caregiverKeys.all });
+      queryClient.invalidateQueries({ queryKey: checkInKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['welfare-check'] });
+    },
   });
 }
