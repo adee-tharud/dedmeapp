@@ -132,6 +132,22 @@ export async function submitWelfareCheck(
     throw new Error('Missing required parameters for welfare check submission.');
   }
 
+  // 1. Attempt secure RPC call (which updates confirmation, records check_in, and resolves escalation)
+  const { error: rpcError } = await (supabase.rpc as any)('confirm_welfare_check', {
+    p_confirmation_id: confirmationId,
+    p_decision: decision,
+  });
+
+  if (!rpcError) {
+    return;
+  }
+
+  console.warn(
+    '[WelfareCheckService] confirm_welfare_check RPC returned error, attempting direct update fallback:',
+    rpcError.message,
+  );
+
+  // 2. Fallback: direct table update (the database trigger trg_caregiver_confirmation_resolved will handle check_in & resolution)
   const { error } = await supabase
     .from('caregiver_confirmations')
     .update({

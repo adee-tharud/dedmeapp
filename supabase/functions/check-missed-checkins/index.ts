@@ -526,6 +526,26 @@ async function processStage3Pending(
       user_id: user.user_id,
       stage: 'stage_3_resolved',
     });
+
+    // Ensure check_ins has a record for today so the user is marked as checked in
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const { data: existingCi } = await supabase
+      .from('check_ins')
+      .select('id')
+      .eq('user_id', user.user_id)
+      .gte('checked_in_at', todayStart.toISOString())
+      .limit(1)
+      .maybeSingle();
+
+    if (!existingCi) {
+      await supabase.from('check_ins').insert({
+        user_id: user.user_id,
+        checked_in_at: new Date().toISOString(),
+      });
+      console.log(`[check-missed-checkins] Inserted check_in for ${user.user_id} upon resolution.`);
+    }
+
     return true;
   }
 

@@ -2,13 +2,13 @@ import React from 'react';
 import {
   View,
   Text,
-  Image,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
   ActivityIndicator,
   Alert,
 } from 'react-native';
+import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
@@ -54,27 +54,42 @@ export default function ContactsScreen() {
   const { data: caregivers, isLoading, isError, refetch } = useCaregivers(userId);
   const resendMutation = useResendCaregiverInvite(userId);
 
+  const handleCircleInfo = () => {
+    Alert.alert(
+      'Your Trusted Circle',
+      'Your circle receives welfare-check requests only when your safety plan escalates—never a daily stream of notifications.',
+      [{ text: 'OK' }],
+    );
+  };
+
   return (
     <SafeAreaView style={styles.safe}>
-      {/* ── Header ────────────────────────────────────────────────────────── */}
-      <View style={styles.header}>
-        <Text style={styles.title}>Your circle</Text>
-      </View>
-
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* ── Hero section ──────────────────────────────────────────────────  */}
-        <View style={styles.hero}>
-          <Image
-            source={require('../../../assets/logo1.png')}
-            style={styles.mascot}
-            resizeMode="contain"
-          />
-          <Text style={styles.heroTitle}>You&apos;re not doing this alone</Text>
+        {/* ── Top Bar: Tag Badge & People Button ──────────────────────────── */}
+        <View style={styles.topBar}>
+          <View style={styles.tagBadge}>
+            <Text style={styles.tagBadgeText}>THE PEOPLE WHO MATTER</Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.circleBtn}
+            onPress={handleCircleInfo}
+            activeOpacity={0.8}
+            accessibilityLabel="Trusted circle info"
+            accessibilityRole="button"
+          >
+            <Ionicons name="people-outline" size={20} color={colors.brand[900]} />
+          </TouchableOpacity>
+        </View>
+
+        {/* ── Hero Section ───────────────────────────────────────────────── */}
+        <View style={styles.heroSection}>
+          <Text style={styles.heroTitle}>Your trusted{'\n'}circle.</Text>
           <Text style={styles.heroSubtitle}>
-            Your trusted people only hear from us when they need to.
+            A familiar person, there when you need them.
           </Text>
         </View>
 
@@ -189,17 +204,22 @@ export default function ContactsScreen() {
           activeOpacity={0.85}
           accessibilityLabel="Invite someone to your circle"
           accessibilityRole="button"
+          onPress={() => router.push('/(onboarding)/caregiver')}
         >
           <Ionicons name="add" size={20} color={colors.brand[800]} />
           <Text style={styles.inviteBtnText}>Invite someone</Text>
         </TouchableOpacity>
 
-        {/* ── Info note ─────────────────────────────────────────────────────  */}
-        <View style={styles.infoNote}>
-          <Ionicons name="shield-checkmark-outline" size={18} color={colors.brand[500]} />
-          <Text style={styles.infoNoteText}>
-            Contacts only receive an alert when escalation reaches the final stage.
-            They can confirm you&apos;re okay to stop delivery.
+        {/* ── Welfare check & tier info ────────────────────────────────────── */}
+        <View style={styles.welfareNoticeBlock}>
+          <View style={styles.welfareCard}>
+            <Ionicons name="heart-outline" size={20} color={colors.brand[600]} style={styles.welfareIcon} />
+            <Text style={styles.welfareCardText}>
+              Your circle receives welfare-check requests when your safety plan escalates—not a daily stream of notifications.
+            </Text>
+          </View>
+          <Text style={styles.tierNote}>
+            Free includes 1 caregiver. You can explore a larger circle with membership.
           </Text>
         </View>
       </ScrollView>
@@ -211,48 +231,67 @@ export default function ContactsScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.sky.bg },
 
-  // Header
-  header: {
-    alignItems: 'center',
-    paddingHorizontal: spacing[5],
-    paddingTop: spacing[4],
-    paddingBottom: spacing[2],
-  },
-  title: {
-    fontSize: fontSizes['2xl'],
-    fontWeight: fontWeights.extrabold,
-    color: colors.brand[900],
-    letterSpacing: -0.5,
-  },
-
   // Scroll
   scrollContent: {
     paddingHorizontal: spacing[5],
+    paddingTop: spacing[2],
     paddingBottom: spacing[10],
-    gap: spacing[6],
+    gap: spacing[5],
   },
 
-  // Hero
-  hero: {
-    alignItems: 'flex-start',
-    gap: spacing[4],
-    paddingTop: spacing[4],
+  // Top Bar
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: spacing[2],
+    paddingBottom: spacing[1],
   },
-  mascot: {
-    width: 90,
-    height: 90,
+  tagBadge: {
+    paddingHorizontal: spacing[4],
+    paddingVertical: 7,
+    borderRadius: radii.full,
+    backgroundColor: colors.white,
+    borderWidth: 1.5,
+    borderColor: colors.brand[200],
+    alignSelf: 'flex-start',
+  },
+  tagBadgeText: {
+    fontSize: 11,
+    fontWeight: fontWeights.extrabold,
+    color: colors.brand[800],
+    letterSpacing: 1.4,
+    textTransform: 'uppercase',
+  },
+  circleBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.full,
+    backgroundColor: colors.white,
+    borderWidth: 1.5,
+    borderColor: colors.brand[200],
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.subtle,
+  },
+
+  // Hero Section
+  heroSection: {
+    gap: spacing[2],
+    paddingTop: spacing[1],
   },
   heroTitle: {
-    fontSize: fontSizes['3xl'],
+    fontSize: 34,
     fontWeight: fontWeights.extrabold,
     color: colors.brand[900],
-    letterSpacing: -0.7,
-    lineHeight: fontSizes['3xl'] * 1.15,
+    letterSpacing: -0.6,
+    lineHeight: 40,
   },
   heroSubtitle: {
     fontSize: fontSizes.md,
-    color: colors.grey[500],
-    lineHeight: fontSizes.md * 1.5,
+    color: colors.grey[600],
+    lineHeight: 22,
+    fontWeight: fontWeights.regular,
   },
 
   // Loading / Error
@@ -363,21 +402,35 @@ const styles = StyleSheet.create({
     color: colors.brand[800],
   },
 
-  // Info note
-  infoNote: {
+  // Welfare notice & Tier info
+  welfareNoticeBlock: {
+    gap: spacing[2],
+  },
+  welfareCard: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: spacing[3],
-    backgroundColor: colors.brand[50],
-    borderRadius: radii.lg,
+    backgroundColor: colors.white,
+    borderRadius: radii.xl,
+    padding: spacing[4],
     borderWidth: 1,
     borderColor: colors.brand[100],
-    padding: spacing[4],
+    ...shadows.subtle,
   },
-  infoNoteText: {
+  welfareIcon: {
+    marginTop: 2,
+  },
+  welfareCardText: {
     flex: 1,
     fontSize: fontSizes.sm,
-    color: colors.brand[700],
-    lineHeight: fontSizes.sm * 1.55,
+    color: colors.brand[900],
+    lineHeight: 20,
+    fontWeight: fontWeights.medium,
+  },
+  tierNote: {
+    fontSize: fontSizes.sm,
+    color: colors.grey[500],
+    lineHeight: 20,
+    paddingHorizontal: spacing[1],
   },
 });
