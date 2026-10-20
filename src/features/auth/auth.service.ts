@@ -6,8 +6,24 @@
  * never navigate forward on failure or swallow the error silently.
  */
 import { supabase } from '@/lib/supabase';
-import type { SignUpInput, SignInInput, VerifyOtpInput } from './auth.schema';
-import { recordSessionStart, clearSessionMetadata } from './session.service';
+import type {
+  PasswordResetInput,
+  PasswordResetRequestInput,
+  SignUpInput,
+  SignInInput,
+  VerifyOtpInput,
+} from './auth.schema';
+import {
+  clearPendingSignup,
+  clearSessionMetadata,
+  getPendingSignup,
+  recordSessionStart,
+  savePendingSignup,
+  clearPendingPasswordReset,
+  getPendingPasswordReset,
+  savePendingPasswordReset,
+} from './session.service';
+import { unregisterStoredPushToken } from '@/features/notifications';
 
 /**
  * Sign up a new user with email + password.
@@ -30,6 +46,12 @@ export async function signUp({ name, email, password }: SignUpInput) {
     },
   });
   if (error) throw error;
+
+  // Retain only enough non-secret context to resume this confirmation later.
+  // This avoids rotating the existing OTP when the user returns to sign-up.
+  if (data.user?.id && !data.session) {
+    await savePendingSignup(email, data.user.id);
+  }
 
   // Best-effort immediate write to profiles table if user is available
   if (data?.user?.id) {
@@ -66,6 +88,9 @@ export async function signIn({ email, password }: SignInInput) {
  * Sign out the current user and clear their session and 30-day metadata from SecureStore.
  */
 export async function signOut() {
+  // Must run before Supabase invalidates the JWT; the delete policy then limits
+  // cleanup to this account's registered device token.
+  await unregisterStoredPushToken();
   await clearSessionMetadata();
   const { error } = await supabase.auth.signOut();
   if (error) throw error;
@@ -90,6 +115,9 @@ export async function verifyOtp({ email, token, type }: VerifyOtpInput) {
   if (data?.session) {
     await recordSessionStart();
   }
+  if (type === 'signup') {
+    await clearPendingSignup();
+  }
   return data;
 }
 
@@ -104,6 +132,62 @@ export async function resendOtp(email: string) {
     email,
   });
   if (error) throw error;
+
+  // A resend explicitly replaces the old OTP, so refresh the local resume
+  // window to stay in sync with the server-side OTP lifetime.
+  const pendingSignup = await getPendingSignup(email);
+  if (pendingSignup) {
+    await savePendingSignup(email, pendingSignup.userId);
+  }
+}
+
+async function getFunctionErrorMessage(error: unknown, fallback: string): Promise<string> {
+  const context = (error as { context?: { json?: () => Promise<unknown> } } | null)?.context;
+  if (context?.json) {
+    try {
+      const body = await context.json() as { error?: unknown };
+      if (typeof body.error === 'string') return body.error;
+    } catch {
+      // Fall through to the safe generic error below.
+    }
+  }
+  return fallback;
+}
+
+/** Starts the server-owned email OTP password-reset flow. */
+export async function requestPasswordReset({ email }: PasswordResetRequestInput): Promise<void> {
+  const { error } = await supabase.functions.invoke('request-password-reset', {
+    body: { email: email.trim().toLowerCase() },
+  });
+  if (error) throw new Error(await getFunctionErrorMessage(error, 'Could not start password reset. Please try again.'));
+}
+
+/**
+ * Validates an OTP on the server. On success only a short-lived, opaque reset
+ * grant is kept in SecureStore; the OTP itself is never persisted.
+ */
+export async function verifyPasswordResetOtp(email: string, code: string): Promise<void> {
+  const { data, error } = await supabase.functions.invoke('verify-password-reset-otp', {
+    body: { email: email.trim().toLowerCase(), code },
+  });
+  if (error) throw new Error(await getFunctionErrorMessage(error, 'Could not verify that code. Please try again.'));
+  const grant = (data as { grant?: unknown } | null)?.grant;
+  if (typeof grant !== 'string' || !/^[a-f\d]{64}$/i.test(grant)) {
+    throw new Error('Could not verify that code. Please request a new one.');
+  }
+  await savePendingPasswordReset(email, grant);
+}
+
+/** Completes a verified password reset and invalidates the stored reset grant. */
+export async function completePasswordReset({ password }: PasswordResetInput, email: string): Promise<void> {
+  const pendingReset = await getPendingPasswordReset(email);
+  if (!pendingReset) throw new Error('Your password-reset session has expired. Please start again.');
+
+  const { error } = await supabase.functions.invoke('complete-password-reset', {
+    body: { email: pendingReset.email, grant: pendingReset.grant, password },
+  });
+  if (error) throw new Error(await getFunctionErrorMessage(error, 'Could not reset your password. Please try again.'));
+  await clearPendingPasswordReset();
 }
 
 /**

@@ -78,6 +78,130 @@ export async function clearSessionMetadata(): Promise<void> {
 
 const HAS_REGISTERED_KEY = 'deadme_has_registered';
 const LAST_USER_ROLE_KEY = 'deadme_last_user_role';
+const PENDING_SIGNUP_KEY = 'deadme_pending_signup_v1';
+const PENDING_PASSWORD_RESET_KEY = 'deadme_pending_password_reset_v1';
+const EMAIL_OTP_TTL_MS = 60 * 60 * 1000;
+const PASSWORD_RESET_GRANT_TTL_MS = 10 * 60 * 1000;
+
+interface PendingSignup {
+  email: string;
+  userId: string;
+  requestedAt: number;
+}
+
+interface PendingPasswordReset {
+  email: string;
+  grant: string;
+  verifiedAt: number;
+}
+
+/**
+ * Records only the non-secret context needed to resume an interrupted signup.
+ * Passwords and OTPs are never persisted on the device.
+ */
+export async function savePendingSignup(email: string, userId: string): Promise<void> {
+  try {
+    const pendingSignup: PendingSignup = {
+      email: email.trim().toLowerCase(),
+      userId,
+      requestedAt: Date.now(),
+    };
+    await SecureStore.setItemAsync(PENDING_SIGNUP_KEY, JSON.stringify(pendingSignup));
+  } catch (error) {
+    console.error('[SessionService] Failed to save pending signup:', error);
+  }
+}
+
+/**
+ * Returns a valid pending signup for this email, if one exists. Invalid and
+ * expired records are removed so they cannot affect a later registration.
+ */
+export async function getPendingSignup(email: string): Promise<PendingSignup | null> {
+  try {
+    const raw = await SecureStore.getItemAsync(PENDING_SIGNUP_KEY);
+    if (!raw) return null;
+
+    const parsed = JSON.parse(raw) as Partial<PendingSignup>;
+    const normalizedEmail = email.trim().toLowerCase();
+    const age = typeof parsed.requestedAt === 'number' ? Date.now() - parsed.requestedAt : NaN;
+    if (
+      parsed.email === normalizedEmail &&
+      typeof parsed.userId === 'string' &&
+      typeof parsed.requestedAt === 'number' &&
+      age >= 0 &&
+      age < EMAIL_OTP_TTL_MS
+    ) {
+      return {
+        email: parsed.email,
+        userId: parsed.userId,
+        requestedAt: parsed.requestedAt,
+      };
+    }
+
+    await SecureStore.deleteItemAsync(PENDING_SIGNUP_KEY);
+    return null;
+  } catch (error) {
+    console.error('[SessionService] Failed to read pending signup:', error);
+    return null;
+  }
+}
+
+/** Removes the saved signup context after successful verification. */
+export async function clearPendingSignup(): Promise<void> {
+  try {
+    await SecureStore.deleteItemAsync(PENDING_SIGNUP_KEY);
+  } catch (error) {
+    console.error('[SessionService] Failed to clear pending signup:', error);
+  }
+}
+
+/**
+ * Stores only the opaque, short-lived reset grant after the server verifies an
+ * OTP. The OTP and the new password are never written to device storage.
+ */
+export async function savePendingPasswordReset(email: string, grant: string): Promise<void> {
+  try {
+    const pendingReset: PendingPasswordReset = {
+      email: email.trim().toLowerCase(),
+      grant,
+      verifiedAt: Date.now(),
+    };
+    await SecureStore.setItemAsync(PENDING_PASSWORD_RESET_KEY, JSON.stringify(pendingReset));
+  } catch (error) {
+    console.error('[SessionService] Failed to save password reset context:', error);
+  }
+}
+
+/** Returns a reset grant only for the matching email and its 10-minute lifetime. */
+export async function getPendingPasswordReset(email: string): Promise<PendingPasswordReset | null> {
+  try {
+    const raw = await SecureStore.getItemAsync(PENDING_PASSWORD_RESET_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingPasswordReset>;
+    const age = typeof parsed.verifiedAt === 'number' ? Date.now() - parsed.verifiedAt : NaN;
+    const normalizedEmail = email.trim().toLowerCase();
+    if (
+      parsed.email === normalizedEmail &&
+      typeof parsed.grant === 'string' && /^[a-f\d]{64}$/i.test(parsed.grant) &&
+      Number.isFinite(age) && age >= 0 && age < PASSWORD_RESET_GRANT_TTL_MS
+    ) {
+      return { email: parsed.email, grant: parsed.grant, verifiedAt: parsed.verifiedAt! };
+    }
+    await SecureStore.deleteItemAsync(PENDING_PASSWORD_RESET_KEY);
+    return null;
+  } catch (error) {
+    console.error('[SessionService] Failed to read password reset context:', error);
+    return null;
+  }
+}
+
+export async function clearPendingPasswordReset(): Promise<void> {
+  try {
+    await SecureStore.deleteItemAsync(PENDING_PASSWORD_RESET_KEY);
+  } catch (error) {
+    console.error('[SessionService] Failed to clear password reset context:', error);
+  }
+}
 
 /**
  * Persists whether the user has previously completed registration / account setup

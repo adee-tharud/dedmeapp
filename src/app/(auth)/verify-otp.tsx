@@ -32,7 +32,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StepIndicator } from '../../components/ui/StepIndicator';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '../../theme/tokens';
-import { verifyOtp, resendOtp, setHasRegistered } from '@/features/auth';
+import {
+  requestPasswordReset,
+  resendOtp,
+  setHasRegistered,
+  verifyOtp,
+  verifyPasswordResetOtp,
+} from '@/features/auth';
 
 const OTP_LENGTH = 6;
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -43,6 +49,7 @@ export default function VerifyOtpScreen() {
     userId?: string;
     context?: 'signup' | 'email' | 'magiclink' | 'recovery';
   }>();
+  const isPasswordRecovery = context === 'recovery';
 
   // ── OTP digit state ────────────────────────────────────────────────────────
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(''));
@@ -111,6 +118,15 @@ export default function VerifyOtpScreen() {
       setInfoMessage('');
 
       try {
+        if (isPasswordRecovery) {
+          await verifyPasswordResetOtp(email, code);
+          router.replace({
+            pathname: '/(auth)/reset-password',
+            params: { email },
+          });
+          return;
+        }
+
         const data = await verifyOtp({
           email,
           token: code,
@@ -138,7 +154,7 @@ export default function VerifyOtpScreen() {
         setIsVerifying(false);
       }
     },
-    [digits, email, context, userId, triggerShake],
+    [digits, email, context, isPasswordRecovery, userId, triggerShake],
   );
 
   // ── Text input changes (including paste) ────────────────────────────────────
@@ -213,7 +229,11 @@ export default function VerifyOtpScreen() {
     setInfoMessage('');
 
     try {
-      await resendOtp(email);
+      if (isPasswordRecovery) {
+        await requestPasswordReset({ email });
+      } else {
+        await resendOtp(email);
+      }
       setSecondsLeft(RESEND_COOLDOWN_SECONDS);
       setInfoMessage('A new code has been sent to your inbox.');
       setDigits(Array(OTP_LENGTH).fill(''));
@@ -246,13 +266,13 @@ export default function VerifyOtpScreen() {
           >
             <Text style={styles.backArrow}>←</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Verify code</Text>
+          <Text style={styles.headerTitle}>{isPasswordRecovery ? 'Reset password' : 'Verify code'}</Text>
           <View style={{ width: 40 }} />
         </View>
 
         {/* ── Step indicator ──────────────────────────────────────────────── */}
         <View style={styles.stepRow}>
-          <StepIndicator total={3} current={1} />
+          <StepIndicator total={isPasswordRecovery ? 2 : 3} current={1} />
         </View>
 
         <ScrollView
@@ -269,9 +289,9 @@ export default function VerifyOtpScreen() {
           />
 
           {/* ── Title & Subtitle ──────────────────────────────────────────── */}
-          <Text style={styles.title}>Check your inbox</Text>
+          <Text style={styles.title}>{isPasswordRecovery ? 'Reset your password' : 'Check your inbox'}</Text>
           <Text style={styles.subtitle}>
-            We&apos;ve sent a 6-digit verification code to
+            We&apos;ve sent a 6-digit {isPasswordRecovery ? 'reset' : 'verification'} code to
           </Text>
           <Text style={styles.emailHighlight}>{email || 'your email'}</Text>
 

@@ -9,8 +9,9 @@
  *     'person_okay' or 'person_not_okay'. The Edge Function processes
  *     this on its next cron tick.
  *
- * Security (§5): all Supabase calls isolated here.
- * RLS policies allow a caregiver to SELECT and UPDATE only their own rows.
+ * Security (§5): all Supabase calls are isolated here. A SECURITY DEFINER RPC
+ * derives the caregiver identity from the authenticated JWT and permits one
+ * pending-to-decision transition; there is intentionally no table-update fallback.
  */
 import { supabase } from '@/lib/supabase';
 
@@ -119,9 +120,9 @@ export async function getPendingWelfareCheck(
 /**
  * Records the caregiver's welfare-check decision.
  *
- * Sets status + responded_at on the caregiver_confirmations row.
- * The Edge Function reads this on its next cron tick (within 15 min) and
- * either delivers messages or inserts stage_3_resolved.
+ * Records one immutable caregiver decision. The Edge Function reads all
+ * decisions on its next cron tick (within 15 min): any emergency response
+ * delivers messages, while only unanimous safe responses resolve the event.
  */
 export async function submitWelfareCheck(
   caregiverUserId: string,
@@ -132,32 +133,10 @@ export async function submitWelfareCheck(
     throw new Error('Missing required parameters for welfare check submission.');
   }
 
-  // 1. Attempt secure RPC call (which updates confirmation, records check_in, and resolves escalation)
-  const { error: rpcError } = await (supabase.rpc as any)('confirm_welfare_check', {
+  const { error } = await (supabase.rpc as any)('confirm_welfare_check', {
     p_confirmation_id: confirmationId,
     p_decision: decision,
   });
-
-  if (!rpcError) {
-    return;
-  }
-
-  console.warn(
-    '[WelfareCheckService] confirm_welfare_check RPC returned error, attempting direct update fallback:',
-    rpcError.message,
-  );
-
-  // 2. Fallback: direct table update (the database trigger trg_caregiver_confirmation_resolved will handle check_in & resolution)
-  const { error } = await supabase
-    .from('caregiver_confirmations')
-    .update({
-      status:       decision,
-      responded_at: new Date().toISOString(),
-    })
-    .eq('id', confirmationId)
-    // RLS: caregiver can only update their own row
-    .eq('caregiver_user_id', caregiverUserId)
-    .eq('status', 'pending'); // guard against double-submit
 
   if (error) {
     console.error('[WelfareCheckService] submitWelfareCheck error:', error.message);

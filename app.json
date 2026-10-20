@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "scheme": "deadme",
+    "scheme": "peartap",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.deadme.app"
@@ -30,6 +30,12 @@
         "expo-router",
         {
           "root": "src/app"
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "default"
         }
       ],
       "expo-secure-store"

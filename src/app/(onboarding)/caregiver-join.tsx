@@ -26,7 +26,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 // ── Screen ────────────────────────────────────────────────────────────────────
 export default function CaregiverJoinScreen() {
   const params = useLocalSearchParams<{ userId?: string }>();
-  const { user } = useAuth();
+  const { user, refreshOnboardingStatus } = useAuth();
   // Session is active after OTP verification; fall back to route param if needed.
   const userId = user?.id ?? params.userId ?? '';
 
@@ -43,8 +43,13 @@ export default function CaregiverJoinScreen() {
     if (!canSubmit || !userId) return;
     setError('');
     acceptInvite(trimmedToken, {
-      onSuccess: () => {
-        // Replace so pressing back doesn't return to this screen
+      onSuccess: async () => {
+        const status = await refreshOnboardingStatus();
+        if (status !== 'complete') {
+          setError('Your invite was accepted, but account setup could not be verified. Please reopen the app.');
+          return;
+        }
+        // Replace so pressing back doesn't return to this screen.
         router.replace('/(tabs)/caregiver-home');
       },
       onError: (err: unknown) => {

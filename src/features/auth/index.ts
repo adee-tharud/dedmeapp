@@ -4,8 +4,25 @@
 export { AuthProvider, useAuth } from './AuthContext';
 
 // Service functions (for callers that need to call directly, e.g. form handlers)
-export { signUp, signIn, signOut, getAuthUser, verifyOtp, resendOtp } from './auth.service';
-export { getProfile, upsertProfile, updateProfile } from './profile.service';
+export {
+  signUp,
+  signIn,
+  signOut,
+  getAuthUser,
+  verifyOtp,
+  resendOtp,
+  requestPasswordReset,
+  verifyPasswordResetOtp,
+  completePasswordReset,
+} from './auth.service';
+export {
+  getProfile,
+  upsertProfile,
+  updateProfile,
+  getOnboardingStatus,
+  completeMemberOnboarding,
+} from './profile.service';
+export type { OnboardingStatus } from './profile.service';
 export {
   recordSessionStart,
   getSessionStartTime,
@@ -13,6 +30,8 @@ export {
   clearSessionMetadata,
   setHasRegistered,
   getHasRegistered,
+  getPendingSignup,
+  clearPendingPasswordReset,
   setLastUserRole,
   getLastUserRole,
   ONE_MONTH_MS,
@@ -30,5 +49,11 @@ export {
 } from './auth.hooks';
 
 // Schemas
-export { signUpSchema, signInSchema, verifyOtpSchema } from './auth.schema';
-export type { SignUpInput, SignInInput, VerifyOtpInput } from './auth.schema';
+export { signUpSchema, signInSchema, verifyOtpSchema, passwordResetRequestSchema, passwordResetSchema } from './auth.schema';
+export type {
+  PasswordResetInput,
+  PasswordResetRequestInput,
+  SignUpInput,
+  SignInInput,
+  VerifyOtpInput,
+} from './auth.schema';

@@ -11,6 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StepIndicator } from '../../components/ui/StepIndicator';
 import { Button } from '../../components/ui/Button';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '../../theme/tokens';
+import { completeMemberOnboarding, useAuth } from '@/features/auth';
 
 
 const PLANS = [
@@ -42,18 +43,34 @@ type PlanId = 'free' | 'yearly' | 'lifetime';
 const FEATURES = [
   'Gentle check-in reminders',
   'Caregiver escalation',
-  'End-to-end encrypted messages',
+  'Encrypted messages with secure delivery escrow',
 ];
 
 export default function PlanScreen() {
   const [selected, setSelected] = useState<PlanId>('yearly');
+  const [isCompleting, setIsCompleting] = useState(false);
+  const [error, setError] = useState('');
+  const { refreshOnboardingStatus } = useAuth();
 
   const selectedPlan = PLANS.find(p => p.id === selected)!;
 
   const handleContinue = async () => {
-    // Subscription payment not yet wired up — proceed directly to the app.
-    // When RevenueCat / Stripe is ready, add purchase logic here before navigating.
-    router.replace('/(tabs)');
+    setError('');
+    setIsCompleting(true);
+    try {
+      // This RPC verifies that the member saved a caregiver before the account
+      // can leave onboarding. Payment remains intentionally out of scope here.
+      await completeMemberOnboarding();
+      const status = await refreshOnboardingStatus();
+      if (status !== 'complete') {
+        throw new Error('Could not verify account setup. Please try again.');
+      }
+      router.replace('/(tabs)');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not complete account setup. Please try again.');
+    } finally {
+      setIsCompleting(false);
+    }
   };
 
 
@@ -143,7 +160,11 @@ export default function PlanScreen() {
         <Button
           label={`Continue with ${selectedPlan.name}`}
           onPress={handleContinue}
+          loading={isCompleting}
+          disabled={isCompleting}
         />
+
+        {error !== '' && <Text style={styles.errorText}>{error}</Text>}
 
         {/* ── Restore purchases ─────────────────────────────────────────────  */}
         <TouchableOpacity style={styles.restore} accessibilityLabel="Restore purchases">
@@ -250,6 +271,12 @@ const styles = StyleSheet.create({
   featureRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[3] },
   featureCheck: { fontSize: fontSizes.md, color: colors.success, fontWeight: fontWeights.bold },
   featureText: { fontSize: fontSizes.md, color: colors.brand[800], fontWeight: fontWeights.medium },
+
+  errorText: {
+    fontSize: fontSizes.sm,
+    color: colors.surface.dangerText,
+    textAlign: 'center',
+  },
 
   // Restore
   restore: { alignItems: 'center' },

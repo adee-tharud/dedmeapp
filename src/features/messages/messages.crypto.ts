@@ -253,16 +253,20 @@ export async function encryptBody(
   const userEnvBox = nacl.secretbox(mdk, userEnvNonce, userKey);
   const userEnvelope = `${bytesToBase64Url(userEnvNonce)}:${bytesToBase64Url(userEnvBox)}`;
 
-  // 3. Build Escrow Envelope: Encrypt MDK with Escrow Public Key (if configured)
-  let escrowEnvelope = 'none';
+  // 3. Build Escrow Envelope: delivery must be cryptographically possible before
+  // a message is ever stored. Sending a recipient an undecryptable fallback is
+  // not an acceptable release path for this safety-critical product.
   const escrowPubKey = getEscrowPublicKey();
-
-  if (escrowPubKey) {
-    const ephKeyPair = nacl.box.keyPair();
-    const escrowNonce = randomBytes(nacl.box.nonceLength);
-    const escrowBox = nacl.box(mdk, escrowNonce, escrowPubKey, ephKeyPair.secretKey);
-    escrowEnvelope = `${bytesToBase64Url(ephKeyPair.publicKey)}:${bytesToBase64Url(escrowNonce)}:${bytesToBase64Url(escrowBox)}`;
+  if (!escrowPubKey) {
+    throw new Error(
+      'Secure message delivery is unavailable because the escrow public key is not configured.',
+    );
   }
+
+  const ephKeyPair = nacl.box.keyPair();
+  const escrowNonce = randomBytes(nacl.box.nonceLength);
+  const escrowBox = nacl.box(mdk, escrowNonce, escrowPubKey, ephKeyPair.secretKey);
+  const escrowEnvelope = `${bytesToBase64Url(ephKeyPair.publicKey)}:${bytesToBase64Url(escrowNonce)}:${bytesToBase64Url(escrowBox)}`;
 
   // Wire format: v2.<user_envelope>.<escrow_envelope>.<msg_nonce>.<msg_ciphertext>
   return [
