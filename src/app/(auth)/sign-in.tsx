@@ -21,13 +21,21 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '../../theme/tokens';
-import { signInSchema, signIn, useAuth, setHasRegistered } from '@/features/auth';
+import {
+  passwordResetRequestSchema,
+  requestPasswordReset,
+  signInSchema,
+  signIn,
+  useAuth,
+  setHasRegistered,
+} from '@/features/auth';
 
 export default function SignInScreen() {
   const { session } = useAuth();
   const [email, setEmail]       = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [error, setError]       = useState('');
 
   const parseResult = signInSchema.safeParse({ email, password });
@@ -59,8 +67,26 @@ export default function SignInScreen() {
     }
   };
 
-  const handleForgotPassword = () => {
-    // TODO: navigate to forgot-password screen or send a reset email
+  const handleForgotPassword = async () => {
+    setError('');
+    const result = passwordResetRequestSchema.safeParse({ email });
+    if (!result.success) {
+      setError('Enter the email address for the account you want to reset.');
+      return;
+    }
+
+    setIsResettingPassword(true);
+    try {
+      await requestPasswordReset(result.data);
+      router.push({
+        pathname: '/(auth)/verify-otp',
+        params: { email: result.data.email, context: 'recovery' },
+      });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not start password reset. Please try again.');
+    } finally {
+      setIsResettingPassword(false);
+    }
   };
 
   if (session) {
@@ -137,8 +163,11 @@ export default function SignInScreen() {
             onPress={handleForgotPassword}
             style={styles.forgotRow}
             accessibilityLabel="Forgot password"
+            disabled={isResettingPassword}
           >
-            <Text style={styles.forgotText}>Forgot your password?</Text>
+            <Text style={styles.forgotText}>
+              {isResettingPassword ? 'Sending code...' : 'Forgot your password?'}
+            </Text>
           </TouchableOpacity>
 
           {/* ── Error banner ─────────────────────────────────────────────────── */}

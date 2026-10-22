@@ -16,9 +16,9 @@ At the same time, because **Deadme is a dead-man's switch**, the system must gua
 | RLS misconfiguration exposing rows | Encryption provides defence-in-depth: reading raw rows grants no plaintext access. |
 | Another user calling the API with different `user_id` | RLS policies: `auth.uid() = user_id`. |
 | Plaintext body in transit | Client-side encryption before HTTP dispatch + TLS/HTTPS. |
-| Key extraction from JS bundle | User keys live exclusively in hardware-backed `expo-secure-store` (Keychain / Keystore). |
-| Server-side message snooping in daily life | Escrow private key is restricted to the isolated Stage 3 Escalation Edge Function, which runs only after check-ins and grace periods have completely lapsed. |
-| Weak or predictable random numbers | Hardware-backed native CSPRNG via `expo-crypto` (`SecRandomCopyBytes` / `getrandom`). |
+| Key extraction from JS bundle | User keys live in platform-protected `expo-secure-store` (Keychain / Keystore), never in the JavaScript bundle. |
+| Routine server-side access | The delivery worker decrypts messages only after the Stage 3 safety gate has produced a terminal delivery outcome. |
+| Weak or predictable random numbers | Platform cryptographic random generator via `expo-crypto`. |
 | Logs leaking body or private keys | Bodies and private keys are strictly barred from console output, logs, or telemetry. |
 
 ---
@@ -69,8 +69,18 @@ To resolve the **Dead-Man's Switch Delivery Paradox** (where a local-only key pr
 - **The corresponding Escrow Private Key ($SK_{escrow}$):**
   - **NEVER** exists in the client app bundle or repository.
   - Stored strictly as a Supabase Edge Function secret (`ESCROW_PRIVATE_KEY`).
-  - Read **only** by the background Escalation Edge Function when Stage 3 triggers (after all check-in deadlines and grace periods have expired).
+  - Read by the background Escalation Edge Function when Stage 3 triggers a valid delivery outcome (an emergency response or the confirmation deadline).
   - The Edge Function unseals Envelope B, recovers $K_m$, decrypts the message body, and formats the delivery email to the recipient.
+
+### Important privacy boundary
+
+This is **not strict end-to-end encryption**: possession of the escrow private key
+can decrypt v2 message bodies. Supabase Edge Function secrets are scoped to the
+project, so this key must be treated as a high-value production secret. The
+current architecture reduces routine exposure but does not isolate the key from
+every other deployed function in the same project. For a stronger isolation
+boundary, move escrow decryption to a separately governed service or dedicated
+key-management system with narrowly scoped invocation and audit logs.
 
 ---
 
@@ -83,12 +93,17 @@ v2.<user_envelope>.<escrow_envelope>.<msg_nonce>.<msg_ciphertext>
 ```
 
 - `user_envelope`   = `base64url(nonce):base64url(box)`
-- `escrow_envelope` = `base64url(eph_pubkey):base64url(nonce):base64url(box)` (or `none` if escrow is unconfigured)
+- `escrow_envelope` = `base64url(eph_pubkey):base64url(nonce):base64url(box)`
 - `msg_nonce`       = `base64url(nonce)`
 - `msg_ciphertext`  = `base64url(ciphertext)`
 
 ### Backward Compatibility (v1)
 Legacy messages created before v2 (`<nonce>.<ciphertext>`) are automatically detected and decrypted by `decryptBody()` using the user's device key.
+
+New messages are not created unless `EXPO_PUBLIC_ESCROW_PUBLIC_KEY` is present
+and valid. Legacy v1 or old v2 messages without a valid escrow envelope cannot
+be automatically delivered; the service leaves them active for deliberate
+operator recovery instead of falsely marking them sent.
 
 ---
 

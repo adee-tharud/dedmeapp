@@ -25,14 +25,20 @@ import {
   getLastUserRole,
   setLastUserRole,
 } from './session.service';
+import { getOnboardingStatus, syncProfileTimeZone, type OnboardingStatus } from './profile.service';
 import { getCachedCheckIn, checkInKeys } from '@/features/checkin';
 import { queryClient } from '@/lib/queryClient';
+import { unregisterStoredPushToken } from '@/features/notifications';
 
 interface AuthState {
   session: Session | null;
   user: User | null;
   /** True while the initial session is being loaded and validated from SecureStore */
   isLoading: boolean;
+  /** Server-backed setup state. Null only while account state is being resolved. */
+  onboardingStatus: OnboardingStatus | null;
+  /** Refreshes the server-backed setup state after an onboarding action. */
+  refreshOnboardingStatus: () => Promise<OnboardingStatus>;
   hasRegistered: boolean;
   userRole: 'caregiver' | 'user' | null;
 }
@@ -41,6 +47,8 @@ const AuthContext = createContext<AuthState>({
   session: null,
   user: null,
   isLoading: true,
+  onboardingStatus: null,
+  refreshOnboardingStatus: async () => 'incomplete',
   hasRegistered: false,
   userRole: null,
 });
@@ -48,23 +56,37 @@ const AuthContext = createContext<AuthState>({
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
   const [hasRegistered, setHasRegisteredState] = useState(false);
   const [userRole, setUserRole] = useState<'caregiver' | 'user' | null>(null);
 
   useEffect(() => {
     let isMounted = true;
 
+    async function readOnboardingStatus(userId: string): Promise<OnboardingStatus> {
+      try {
+        return await getOnboardingStatus(userId);
+      } catch (error) {
+        // Fail closed: a routing or network failure must never unlock the app.
+        console.error('[Auth] Failed to read onboarding status:', error);
+        return 'incomplete';
+      }
+    }
+
     // Helper: Validates 30-day session lifetime; signs out if expired
     async function validateAndApplySession(currentSession: Session | null): Promise<Session | null> {
       if (!currentSession) {
         await clearSessionMetadata();
+        queryClient.clear();
         return null;
       }
 
       const expired = await isSessionExpired();
       if (expired) {
         console.warn('[Auth] Session exceeded 30-day limit. Terminating session.');
+        await unregisterStoredPushToken();
         await clearSessionMetadata();
+        queryClient.clear();
         await supabase.auth.signOut();
         return null;
       }
@@ -89,8 +111,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         let activeRole = cachedRole;
 
         const activeSession = await validateAndApplySession(sessionRes.data.session);
+        const activeOnboardingStatus = activeSession?.user?.id
+          ? await readOnboardingStatus(activeSession.user.id)
+          : null;
         if (isMounted) {
           setSession(activeSession);
+          setOnboardingStatus(activeOnboardingStatus);
           const isRegistered = registered || !!activeSession;
           setHasRegisteredState(isRegistered);
           if (activeSession) {
@@ -131,12 +157,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
           } else {
             setUserRole(null);
+            queryClient.clear();
           }
         }
       } catch (err) {
         console.error('[Auth] Failed to initialize session from SecureStore:', err);
         if (isMounted) {
           setSession(null);
+          setOnboardingStatus(null);
+          queryClient.clear();
         }
       } finally {
         if (isMounted) {
@@ -154,15 +183,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (event === 'SIGNED_OUT' || !newSession) {
           await clearSessionMetadata();
+          queryClient.clear();
           if (isMounted) {
             setSession(null);
+            setOnboardingStatus(null);
             setIsLoading(false);
           }
         } else if (event === 'SIGNED_IN') {
           await recordSessionStart();
           await setHasRegistered(true);
+          const nextOnboardingStatus = await readOnboardingStatus(newSession.user.id);
           if (isMounted) {
             setSession(newSession);
+            setOnboardingStatus(nextOnboardingStatus);
             setHasRegisteredState(true);
             setIsLoading(false);
           }
@@ -171,10 +204,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const expired = await isSessionExpired();
           if (expired) {
             console.warn('[Auth] Refreshed token rejected: 30-day session expired.');
+            await unregisterStoredPushToken();
             await clearSessionMetadata();
+            queryClient.clear();
             await supabase.auth.signOut();
             if (isMounted) {
               setSession(null);
+              setOnboardingStatus(null);
               setIsLoading(false);
             }
           } else {
@@ -200,10 +236,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const expired = await isSessionExpired();
           if (expired) {
             console.warn('[Auth] Session expired while app was backgrounded. Terminating.');
+            await unregisterStoredPushToken();
             await clearSessionMetadata();
+            queryClient.clear();
             await supabase.auth.signOut();
             if (isMounted) {
               setSession(null);
+              setOnboardingStatus(null);
             }
           }
         }
@@ -219,12 +258,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Keep the server-side reminder schedule aligned with the member's local
+  // clock, including when they travel to a different time zone.
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    void syncProfileTimeZone(session.user.id);
+  }, [session?.user?.id]);
+
+  async function refreshOnboardingStatus(): Promise<OnboardingStatus> {
+    if (!session?.user?.id) {
+      setOnboardingStatus(null);
+      return 'incomplete';
+    }
+
+    try {
+      const nextStatus = await getOnboardingStatus(session.user.id);
+      setOnboardingStatus(nextStatus);
+      return nextStatus;
+    } catch (error) {
+      console.error('[Auth] Failed to refresh onboarding status:', error);
+      setOnboardingStatus('incomplete');
+      return 'incomplete';
+    }
+  }
+
   return (
     <AuthContext.Provider
       value={{
         session,
         user: session?.user ?? null,
         isLoading,
+        onboardingStatus,
+        refreshOnboardingStatus,
         hasRegistered,
         userRole,
       }}

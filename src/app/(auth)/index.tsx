@@ -22,7 +22,7 @@ import { StepIndicator } from '../../components/ui/StepIndicator';
 import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '../../theme/tokens';
-import { signUpSchema, signUp, useAuth } from '@/features/auth';
+import { getPendingSignup, signUpSchema, signUp, useAuth } from '@/features/auth';
 
 export default function SignUpScreen() {
   const { session } = useAuth();
@@ -48,6 +48,22 @@ export default function SignUpScreen() {
 
     setIsLoading(true);
     try {
+      // If this device already has a valid unconfirmed registration for the
+      // same address, resume it instead of issuing another signup request.
+      // That keeps the original OTP usable after an interrupted flow.
+      const pendingSignup = await getPendingSignup(result.data.email);
+      if (pendingSignup) {
+        router.push({
+          pathname: '/(auth)/verify-otp',
+          params: {
+            email: result.data.email,
+            context: 'signup',
+            userId: pendingSignup.userId,
+          },
+        });
+        return;
+      }
+
       const data = await signUp(result.data);
 
       if (data.user) {

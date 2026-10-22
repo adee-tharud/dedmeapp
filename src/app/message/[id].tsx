@@ -5,7 +5,7 @@
  * and management actions (Activate draft / Delete draft).
  *
  * Security:
- * - Decryption is performed client-side using device hardware key.
+ * - Decryption is performed client-side using a device-protected local key.
  * - Sensitive message body is never logged or exposed.
  * - Access gated to the authenticated message owner via RLS & session check.
  */
@@ -34,7 +34,7 @@ import { Button } from '@/components/ui/Button';
 // ── Status configurations ─────────────────────────────────────────────────────
 
 const STATUS_CONFIG: Record<
-  'draft' | 'active' | 'sent',
+  'draft' | 'active' | 'sending' | 'sent',
   { bg: string; text: string; label: string; icon: keyof typeof Ionicons.glyphMap }
 > = {
   active: {
@@ -48,6 +48,12 @@ const STATUS_CONFIG: Record<
     text: colors.surface.draftText,
     label: 'DRAFT',
     icon: 'document-text-outline',
+  },
+  sending: {
+    bg: colors.surface.info,
+    text: colors.surface.infoText,
+    label: 'SENDING',
+    icon: 'paper-plane-outline',
   },
   sent: {
     bg: colors.surface.info,

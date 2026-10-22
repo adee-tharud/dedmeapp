@@ -6,7 +6,7 @@
  *   unregisterPushToken on sign-out.
  */
 import { useEffect, useState } from 'react';
-import { registerPushToken, unregisterPushToken, setupAndroidNotificationChannel } from './notifications.service';
+import { registerPushToken, unregisterPushToken } from './notifications.service';
 
 // ── Hook ──────────────────────────────────────────────────────────────────────
 
@@ -25,20 +25,31 @@ export function useRegisterPushToken(userId: string) {
   const [token, setToken] = useState<string | null>(null);
 
   useEffect(() => {
-    setupAndroidNotificationChannel();
-  }, []);
-
-  useEffect(() => {
     if (!userId) return;
 
     let cancelled = false;
+    let registeredToken: string | null = null;
 
-    registerPushToken(userId).then(t => {
-      if (!cancelled) setToken(t);
-    });
+    void (async () => {
+      const nextToken = await registerPushToken(userId);
+      if (cancelled) {
+        // The account changed while registration was in flight. Do not leave a
+        // device token associated with the account that just signed out.
+        if (nextToken) await unregisterPushToken(userId, nextToken);
+        return;
+      }
+
+      registeredToken = nextToken;
+      setToken(nextToken);
+    })();
 
     return () => {
       cancelled = true;
+      if (registeredToken) {
+        void unregisterPushToken(userId, registeredToken);
+        registeredToken = null;
+      }
+      setToken(null);
     };
   }, [userId]);
 

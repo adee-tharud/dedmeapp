@@ -30,11 +30,12 @@ import { formatRelativeDate, bodyPreview, avatarInitial } from '@/utils';
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 const STATUS_STYLES: Record<
-  'draft' | 'active' | 'sent',
+  'draft' | 'active' | 'sending' | 'sent',
   { bg: string; text: string; label: string }
 > = {
   active: { bg: colors.surface.success, text: colors.surface.successDark, label: 'ACTIVE' },
   draft:  { bg: colors.surface.draft, text: colors.surface.draftText, label: 'DRAFT' },
+  sending: { bg: colors.surface.info, text: colors.surface.infoText, label: 'SENDING' },
   sent:   { bg: colors.surface.info, text: colors.surface.infoText, label: 'SENT' },
 };
 
@@ -60,8 +61,8 @@ export default function MessagesScreen() {
 
   const handleSecurityInfo = () => {
     Alert.alert(
-      'End-to-End Encrypted',
-      'Your secret messages are securely encrypted on your device. Only your designated recipients will be able to decrypt them if an authorized release is triggered.',
+      'Message privacy',
+      'Your messages are encrypted before storage. If an authorized release is triggered, the delivery service decrypts and sends them to the recipients you chose.',
       [{ text: 'OK' }],
     );
   };
@@ -82,7 +83,7 @@ export default function MessagesScreen() {
             style={styles.lockBtn}
             onPress={handleSecurityInfo}
             activeOpacity={0.8}
-            accessibilityLabel="End-to-end encryption info"
+            accessibilityLabel="Message privacy information"
             accessibilityRole="button"
           >
             <Ionicons name="lock-closed-outline" size={20} color={colors.brand[900]} />

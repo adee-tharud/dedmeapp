@@ -6,10 +6,10 @@
  *
  * Security & Coding Standards:
  * 1. User-scoped client: Validates caller JWT via auth.getUser(); obtains userId from verified identity.
- * 2. Authorization: Queries caregiver record with BOTH caregiverId AND authenticated userId.
- * 3. Status Check: Ensures caregiver is still eligible ('pending' status only).
- * 4. Token Protection: Token is never logged; single-use; 72-hour expiration window; rotated on resend.
- * 5. Rate Limiting: 60-second cooldown enforced via last_invite_sent_at.
+ * 2. Authorization: a SECURITY DEFINER RPC derives the caller from auth.uid(),
+ *    locks the caregiver row, and checks owner + pending status atomically.
+ * 3. Token Protection: the RPC rotates the single-use token and expiry atomically.
+ * 4. Rate Limiting: the RPC enforces a 60-second cooldown under the row lock.
  * 6. XSS Prevention: All user-supplied inputs (names, relationships) are HTML-escaped.
  * 7. Secrets: RESEND_API_KEY read strictly from Deno.env secrets.
  */
@@ -29,7 +29,6 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const COOLDOWN_SECONDS = 60;
 const EXPIRATION_HOURS = 72;
 
 /**
@@ -107,31 +106,28 @@ Deno.serve(async (req) => {
       );
     }
 
-    // ── 4. Query Caregiver with Double-Bound Ownership ─────────────────────────
-    // Querying with BOTH caregiverId AND verifiedUserId guarantees no user can
-    // access or send invites for a caregiver record they do not own.
-    const { data: caregiver, error: fetchError } = await userClient
-      .from('caregivers')
-      .select('id, user_id, name, email, relationship, status, invite_token, invite_expires_at, last_invite_sent_at')
-      .eq('id', caregiverId)
-      .eq('user_id', verifiedUserId)
-      .maybeSingle();
+    // ── 4. Lock, authorize, rate-limit, and rotate atomically ─────────────────
+    // Do not split this into SELECT → check → UPDATE in application code: two
+    // simultaneous requests could otherwise both pass the cooldown and email
+    // different tokens. The RPC owns the full state transition.
+    const { data: caregiver, error: prepareError } = await userClient.rpc(
+      'prepare_caregiver_invite',
+      { p_caregiver_id: caregiverId },
+    );
 
-    if (fetchError || !caregiver) {
+    if (prepareError || !caregiver) {
+      const message = prepareError?.message || 'Caregiver invitation could not be prepared.';
+      const rateLimited = /wait .* seconds/i.test(message);
       return new Response(
-        JSON.stringify({ error: 'Caregiver record not found or access denied.' }),
-        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: message }),
+        {
+          status: rateLimited ? 429 : 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
       );
     }
 
-    // ── 5. Check Eligibility ──────────────────────────────────────────────────
-    if (caregiver.status !== 'pending') {
-      return new Response(
-        JSON.stringify({ error: 'This caregiver has already accepted the invitation.' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
-
+    // ── 5. Validate delivery address after the protected state transition ──────
     if (!isValidEmail(caregiver.email)) {
       return new Response(
         JSON.stringify({ error: 'Caregiver email address is invalid.' }),
@@ -139,64 +135,7 @@ Deno.serve(async (req) => {
       );
     }
 
-    // ── 6. Rate Limiting Check (60-second cooldown) ───────────────────────────
-    const now = new Date();
-    if (caregiver.last_invite_sent_at) {
-      const lastSentTime = new Date(caregiver.last_invite_sent_at).getTime();
-      const elapsedSeconds = (now.getTime() - lastSentTime) / 1000;
-
-      if (elapsedSeconds < COOLDOWN_SECONDS) {
-        const retryAfter = Math.ceil(COOLDOWN_SECONDS - elapsedSeconds);
-        return new Response(
-          JSON.stringify({
-            error: `Please wait ${retryAfter}s before resending another invitation.`,
-            retryAfter,
-          }),
-          {
-            status: 429,
-            headers: {
-              ...corsHeaders,
-              'Content-Type': 'application/json',
-              'Retry-After': String(retryAfter),
-            },
-          }
-        );
-      }
-    }
-
-    // ── 7. Rotate & Protect the Invite Token ──────────────────────────────────
-    // Every time an invite is dispatched (or resent), issue a new single-use token
-    // with a fresh 72-hour window. This immediately invalidates prior tokens.
-    const freshToken = crypto.randomUUID();
-    const expiresAt = new Date(now.getTime() + EXPIRATION_HOURS * 60 * 60 * 1000).toISOString();
-    let tokenForEmail = freshToken;
-
-    const { error: updateError } = await userClient
-      .from('caregivers')
-      .update({
-        invite_token: freshToken,
-        invite_expires_at: expiresAt,
-        last_invite_sent_at: now.toISOString(),
-      })
-      .eq('id', caregiver.id)
-      .eq('user_id', verifiedUserId);
-
-    if (updateError) {
-      console.warn('[send-caregiver-invite] Full update failed, falling back to invite_token only:', updateError.message);
-      // Attempt fallback with just invite_token in case new migration columns haven't been applied yet
-      const { error: fallbackError } = await userClient
-        .from('caregivers')
-        .update({ invite_token: freshToken })
-        .eq('id', caregiver.id)
-        .eq('user_id', verifiedUserId);
-
-      if (fallbackError) {
-        console.warn('[send-caregiver-invite] Fallback update failed, using existing token:', fallbackError.message);
-        tokenForEmail = caregiver.invite_token;
-      }
-    }
-
-    // ── 8. Fetch Sender Profile for Context ────────────────────────────────────
+    // ── 6. Fetch Sender Profile for Context ────────────────────────────────────
     const { data: profile } = await userClient
       .from('profiles')
       .select('name')
@@ -209,7 +148,7 @@ Deno.serve(async (req) => {
       ? ` as their ${caregiver.relationship.trim().toLowerCase()}`
       : '';
 
-    // ── 9. Safe Content Rendering (XSS-protected) ─────────────────────────────
+    // ── 7. Safe Content Rendering (XSS-protected) ─────────────────────────────
     const safeSenderName = escapeHtml(senderName);
     const safeCaregiverName = escapeHtml(caregiverName);
     const safeRelationship = escapeHtml(relationshipText);
@@ -252,7 +191,7 @@ Deno.serve(async (req) => {
 
     <div class="token-box">
       <div class="token-label">Your Secure Invite Code</div>
-      <div class="token-code">${tokenForEmail}</div>
+      <div class="token-code">${caregiver.invite_token}</div>
       <div class="expiry">Expires in ${EXPIRATION_HOURS} hours · Single-use</div>
     </div>
 
@@ -279,7 +218,7 @@ ${senderName} has added you${relationshipText} to their trusted circle on PearTa
 PearTap provides peace of mind through gentle check-ins. As a circle contact, you will only be notified if they miss their regular check-in.
 
 Your secure invite code is:
-${tokenForEmail}
+${caregiver.invite_token}
 
 (Expires in ${EXPIRATION_HOURS} hours · Single-use)
 
@@ -291,12 +230,13 @@ How to connect:
 If you did not expect this invitation, you can safely ignore this email.
     `.trim();
 
-    // ── 10. Send Email via Resend API ─────────────────────────────────────────
+    // ── 8. Send Email via Resend API ──────────────────────────────────────────
     const resendResponse = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${resendApiKey}`,
+        'Idempotency-Key': `caregiver-invite/${caregiver.id}/${caregiver.invite_token}`,
       },
       body: JSON.stringify({
         from: fromEmail,

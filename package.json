@@ -41,6 +41,10 @@
     "lint": "expo lint",
     "generate:keys": "node scripts/generate-escrow-keys.js"
   },
+  "overrides": {
+    "shell-quote": "1.12.0",
+    "source-map-js": "1.2.2"
+  },
   "private": true,
   "devDependencies": {
     "@types/react": "~19.2.4",

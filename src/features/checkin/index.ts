@@ -14,4 +14,4 @@ export {
   useRecordCheckIn,
 } from './checkin.hooks';
 
-export { isCheckedInToday, nextCheckInDue } from './checkin.utils';
+export { isCheckedInToday, isCheckInDue, nextCheckInDue } from './checkin.utils';

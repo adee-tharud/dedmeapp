@@ -23,7 +23,7 @@ import * as Haptics from 'expo-haptics';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useProfile, setLastUserRole } from '@/features/auth';
-import { useLatestCheckIn, useRecordCheckIn, isCheckedInToday } from '@/features/checkin';
+import { useLatestCheckIn, useRecordCheckIn, isCheckInDue, isCheckedInToday } from '@/features/checkin';
 import { useCaregivers, useCaregiverWatch } from '@/features/contacts';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -60,6 +60,11 @@ export default function HomeScreen() {
   const displayName      = profile?.name?.trim().split(' ')[0] ?? null;
   const checkedIn        = isCheckedInToday(latestCheckIn?.checked_in_at);
   const frequencyDays    = profile?.check_in_frequency_days ?? 1;
+  const checkInDue       = isCheckInDue(
+    latestCheckIn?.checked_in_at,
+    frequencyDays,
+    profile?.reminder_time,
+  );
 
   const todayFormatted = new Date()
     .toLocaleDateString('en-US', {
@@ -198,7 +203,7 @@ export default function HomeScreen() {
 
         {/* ── Caption ─────────────────────────────────────────────────────── */}
         <View style={styles.captionContainer}>
-          {!checkedIn ? (
+          {!checkedIn && checkInDue ? (
             <>
               <Text style={styles.dueAlertTitle}>
                 {lastCheckInDateStr
@@ -206,6 +211,13 @@ export default function HomeScreen() {
                   : 'Please hurry. You have not checked in yet.'}
               </Text>
               <Text style={styles.captionSub}>No alert is sent when you check in.</Text>
+            </>
+          ) : !checkedIn ? (
+            <>
+              <Text style={styles.captionTitle}>
+                Your check-in opens at {formatTimeSnippet(profile?.reminder_time)}.
+              </Text>
+              <Text style={styles.captionSub}>You can still check in early whenever you like.</Text>
             </>
           ) : (
             <>

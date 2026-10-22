@@ -13,8 +13,8 @@
  *               Messages are NOT delivered immediately — caregivers have 36 h to respond.
  *  7. processStage3Pending – On each subsequent cron tick:
  *       a. If any caregiver responded 'person_not_okay' → deliver messages now.
- *       b. If any caregiver responded 'person_okay' (and none said not_okay) → resolve, no delivery.
- *       c. If all rows still 'pending' and deadline_at has passed → auto-deliver messages.
+ *       b. Only a unanimous 'person_okay' response resolves the escalation.
+ *       c. The deadline expires before unanimous confirmation → auto-deliver messages.
  *  8. Return JSON summary { processed, escalated }.
  *
  * Security:
@@ -34,8 +34,8 @@
  * Key Gotchas (from knowledge base):
  *  - escalation_events is APPEND-ONLY — never UPDATE or DELETE rows.
  *  - grace_period_hours can be null — always null-check (defaulted to 24h here).
- *  - Message bodies are client-side encrypted (ciphertext). We send a link-to-app
- *    email rather than raw ciphertext (see Gap 5 note in knowledge base).
+ *  - Message bodies are encrypted at rest. The worker releases only valid
+ *    server escrow envelopes after the Stage 3 safety gate opens.
  *  - push_tokens RLS blocks anon key for other users — service role key is mandatory.
  */
 
@@ -56,12 +56,21 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+const APP_SCHEME = 'peartap';
+const DELIVERY_RECLAIM_AFTER_MS = 15 * 60 * 1000;
+// Resend retains an idempotency key for 24 hours. Leave a one-hour safety margin:
+// after that point a worker cannot safely distinguish a crashed-before-response
+// send from an unsent message, so automatic delivery stops for operator review.
+const DELIVERY_IDEMPOTENCY_WINDOW_MS = 23 * 60 * 60 * 1000;
+
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 interface OverdueUser {
   user_id: string;
   name: string | null;
   check_in_frequency_days: number;
+  reminder_time: string;
+  time_zone: string;
   grace_period_hours: number | null;
   last_check_in: string | null;
 }
@@ -95,6 +104,125 @@ interface CaregiverConfirmation {
 /** Returns the number of hours elapsed from `from` (ISO string) to `to`. */
 function hoursDiff(from: string, to: Date): number {
   return (to.getTime() - new Date(from).getTime()) / (1000 * 60 * 60);
+}
+
+interface CalendarParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+/** Returns a validated IANA zone; invalid legacy values safely fall back to UTC. */
+function safeTimeZone(value: string | null | undefined): string {
+  try {
+    const timeZone = value || 'UTC';
+    new Intl.DateTimeFormat('en-US', { timeZone }).format();
+    return timeZone;
+  } catch {
+    console.warn(`[check-missed-checkins] Invalid profile time zone "${value}"; using UTC.`);
+    return 'UTC';
+  }
+}
+
+function calendarPartsAt(date: Date, timeZone: string): CalendarParts {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    calendar: 'gregory',
+    numberingSystem: 'latn',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const values = Object.fromEntries(
+    parts.filter(part => part.type !== 'literal').map(part => [part.type, Number.parseInt(part.value, 10)]),
+  ) as Record<string, number>;
+
+  return {
+    year: values.year,
+    month: values.month,
+    day: values.day,
+    hour: values.hour,
+    minute: values.minute,
+    second: values.second,
+  };
+}
+
+function addCalendarDays(parts: CalendarParts, days: number): CalendarParts {
+  const date = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + days));
+  return {
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+    hour: parts.hour,
+    minute: parts.minute,
+    second: parts.second,
+  };
+}
+
+/** Converts a local calendar date/time in an IANA zone into its UTC instant. */
+function zonedDateTimeToUtc(parts: CalendarParts, timeZone: string): Date {
+  const target = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  let instant = target;
+
+  // Repeating handles a zone-offset transition around daylight-saving changes.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const actual = calendarPartsAt(new Date(instant), timeZone);
+    const actualAsUtc = Date.UTC(
+      actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second,
+    );
+    const adjustment = target - actualAsUtc;
+    if (adjustment === 0) break;
+    instant += adjustment;
+  }
+
+  return new Date(instant);
+}
+
+function reminderParts(reminderTime: string): Pick<CalendarParts, 'hour' | 'minute' | 'second'> {
+  const [rawHour = '20', rawMinute = '00', rawSecond = '00'] = reminderTime.split(':');
+  const hour = Number.parseInt(rawHour, 10);
+  const minute = Number.parseInt(rawMinute, 10);
+  const second = Number.parseInt(rawSecond, 10);
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
+    console.warn(`[check-missed-checkins] Invalid reminder_time "${reminderTime}"; using 20:00.`);
+    return { hour: 20, minute: 0, second: 0 };
+  }
+  return { hour, minute, second: Number.isInteger(second) && second >= 0 && second <= 59 ? second : 0 };
+}
+
+/**
+ * Calculates the next expected check-in using the member's calendar, rather
+ * than elapsed 24-hour blocks. A daily 20:00 reminder is due at 20:00 local
+ * time even if yesterday's tap was earlier or later in the day.
+ */
+function scheduledDueAt(
+  lastCheckIn: string | null,
+  profileCreatedAt: string,
+  frequencyDays: number,
+  reminderTime: string,
+  profileTimeZone: string,
+): Date {
+  const timeZone = safeTimeZone(profileTimeZone);
+  const reminder = reminderParts(reminderTime);
+  const interval = Math.max(1, Math.floor(frequencyDays));
+  const anchor = new Date(lastCheckIn ?? profileCreatedAt);
+  const anchorParts = calendarPartsAt(anchor, timeZone);
+  const dueParts = addCalendarDays({ ...anchorParts, ...reminder }, lastCheckIn ? interval : 0);
+  let dueAt = zonedDateTimeToUtc(dueParts, timeZone);
+
+  // A new account should not be overdue simply because its selected reminder
+  // time passed before it completed onboarding.
+  if (!lastCheckIn && dueAt.getTime() < anchor.getTime()) {
+    dueAt = zonedDateTimeToUtc(addCalendarDays(dueParts, 1), timeZone);
+  }
+  return dueAt;
 }
 
 /** Escapes HTML special characters to prevent injection in email templates. */
@@ -151,8 +279,8 @@ function base64UrlToBytes(str: string): Uint8Array {
  *   2. Unseal the MDK using nacl.box.open(escrowBox, escrowNonce, ephPublicKey, escrowSecretKey).
  *   3. Decrypt the message ciphertext using the recovered MDK via nacl.secretbox.open.
  *
- * Returns null if decryption fails rather than throwing — callers fall back to
- * the generic "link-to-app" email copy.
+ * Returns null if decryption fails rather than throwing. The caller leaves that
+ * message active for a safe retry; it never marks an unrecoverable message sent.
  *
  * Security note: The escrow private key is NEVER logged. The decrypted plaintext
  * is delivered once via Resend and never persisted by this function.
@@ -226,19 +354,23 @@ async function sendExpoPush(
   title: string,
   body: string,
   data?: Record<string, string>,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const response = await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ to: token, title, body, sound: 'default', data: data ?? {} }),
     });
-    if (!response.ok) {
-      const respData = await response.json().catch(() => ({}));
+    const respData = await response.json().catch(() => ({}));
+    const ticket = Array.isArray(respData?.data) ? respData.data[0] : null;
+    if (!response.ok || ticket?.status !== 'ok') {
       console.error('[check-missed-checkins] Expo Push API error:', response.status, respData);
+      return false;
     }
+    return true;
   } catch (err) {
     console.error('[check-missed-checkins] sendExpoPush fetch failed:', err);
+    return false;
   }
 }
 
@@ -267,6 +399,25 @@ async function getPushTokensForUser(supabase: any, userId: string): Promise<stri
   return (data ?? []).map((r: { token: string }) => r.token);
 }
 
+// deno-lint-ignore no-explicit-any
+async function sendPushToUser(
+  supabase: any,
+  userId: string,
+  title: string,
+  body: string,
+  data?: Record<string, string>,
+): Promise<void> {
+  const tokens = await getPushTokensForUser(supabase, userId);
+  if (tokens.length === 0) {
+    throw new Error(`No Expo push token is registered for user ${userId}.`);
+  }
+
+  const results = await Promise.all(tokens.map(token => sendExpoPush(token, title, body, data)));
+  if (!results.some(Boolean)) {
+    throw new Error(`Expo rejected every push ticket for user ${userId}.`);
+  }
+}
+
 // ── Escalation stage handlers ─────────────────────────────────────────────────
 
 /**
@@ -279,20 +430,14 @@ async function getPushTokensForUser(supabase: any, userId: string): Promise<stri
 async function fireStage1(supabase: any, user: OverdueUser): Promise<void> {
   console.log(`[check-missed-checkins] Firing Stage 1 for user ${user.user_id}`);
 
-  const tokens = await getPushTokensForUser(supabase, user.user_id);
-  for (const token of tokens) {
-    await sendExpoPush(
-      token,
-      'Are you okay?',
-      "You haven't checked in yet. Tap to check in.",
-    );
-  }
+  await sendPushToUser(supabase, user.user_id, 'Are you okay?', "You haven't checked in yet. Tap to check in.");
 
   // escalation_events is append-only — always INSERT, never UPDATE/DELETE
-  await supabase.from('escalation_events').insert({
+  const { error } = await supabase.from('escalation_events').insert({
     user_id: user.user_id,
     stage: 'stage_1',
   });
+  if (error) throw new Error(`Could not record stage_1: ${error.message}`);
 
   console.log(`[check-missed-checkins] Stage 1 fired + logged for user ${user.user_id}`);
 }
@@ -305,19 +450,18 @@ async function fireStage1(supabase: any, user: OverdueUser): Promise<void> {
 async function fireStage2(supabase: any, user: OverdueUser): Promise<void> {
   console.log(`[check-missed-checkins] Firing Stage 2 for user ${user.user_id}`);
 
-  const tokens = await getPushTokensForUser(supabase, user.user_id);
-  for (const token of tokens) {
-    await sendExpoPush(
-      token,
-      '⚠️ Still waiting for your check-in',
-      "We still haven't heard from you. Tap here urgently to check in and let your circle know you're safe.",
-    );
-  }
+  await sendPushToUser(
+    supabase,
+    user.user_id,
+    '⚠️ Still waiting for your check-in',
+    "We still haven't heard from you. Tap here urgently to check in and let your circle know you're safe.",
+  );
 
-  await supabase.from('escalation_events').insert({
+  const { error } = await supabase.from('escalation_events').insert({
     user_id: user.user_id,
     stage: 'stage_2',
   });
+  if (error) throw new Error(`Could not record stage_2: ${error.message}`);
 
   console.log(`[check-missed-checkins] Stage 2 fired + logged for user ${user.user_id}`);
 }
@@ -335,8 +479,8 @@ async function fireStage2(supabase: any, user: OverdueUser): Promise<void> {
  * The actual message delivery is handled on the NEXT cron tick(s) by
  * processStage3Pending(), which reads the confirmation rows and decides:
  *   - any 'person_not_okay' → deliver now
- *   - any 'person_okay' (none not_okay) → resolve, no delivery
- *   - all pending + deadline passed → auto-deliver
+ *   - all expected caregivers confirm 'person_okay' → resolve, no delivery
+ *   - deadline passed without unanimous confirmation → auto-deliver
  *
  * Security note on push_tokens: service-role key bypasses RLS — required
  * for reading caregivers' tokens (knowledge base Gotcha #3).
@@ -420,7 +564,7 @@ async function fireStage3(
         '⚠️ Welfare Check Required',
         `${displayName} has not checked in. Please check on them and confirm their status.`,
         // data payload — app reads this to open the welfare-check screen
-        { url: `peartap://welfare-check/${user.user_id}` },
+        { url: `${APP_SCHEME}://welfare-check/${user.user_id}` },
       );
     }
   }
@@ -446,8 +590,8 @@ async function fireStage3(
  *
  * Decision logic (checked in priority order):
  *   1. Any 'person_not_okay' response? → deliver messages + insert stage_3_delivered
- *   2. Any 'person_okay' + none 'person_not_okay'? → resolve + insert stage_3_resolved
- *   3. All pending + now >= deadline_at? → auto-deliver + insert stage_3_delivered
+ *   2. Every caregiver said 'person_okay' → resolve + insert stage_3_resolved
+ *   3. Deadline reached before unanimous confirmation → auto-deliver
  *   4. Otherwise → still waiting; do nothing this tick.
  *
  * Returns true if a terminal action was taken (delivery or resolution).
@@ -458,7 +602,7 @@ async function processStage3Pending(
   supabase: any,
   user: OverdueUser,
   stage3Event: EscalationEvent,
-  resendApiKey: string,
+  resendApiKey: string | null,
   fromEmail: string,
   escrowSecretKey: Uint8Array | null,
 ): Promise<boolean> {
@@ -480,25 +624,66 @@ async function processStage3Pending(
   const rows = (confirmations ?? []) as CaregiverConfirmation[];
   const now  = new Date();
 
-  // Edge case: no caregiver_confirmations rows (no accepted caregivers at Stage 3 time)
-  // → auto-deliver now (no one to confirm)
-  if (rows.length === 0) {
-    console.log(
-      `[check-missed-checkins] No confirmation rows for ${user.user_id} — auto-delivering (no caregivers).`,
-    );
-    await deliverMessages(supabase, user, resendApiKey, fromEmail, escrowSecretKey);
-    await supabase.from('escalation_events').insert({
-      user_id: user.user_id,
-      stage: 'stage_3_delivered',
-    });
-    return true;
-  }
-
   const hasNotOkay = rows.some(r => r.status === 'person_not_okay');
-  const hasOkay    = rows.some(r => r.status === 'person_okay');
-  const allPending  = rows.every(r => r.status === 'pending');
+  const allOkay = rows.length > 0 && rows.every(r => r.status === 'person_okay');
   // Deadline: use the minimum deadline_at across all rows
-  const deadline   = new Date(Math.min(...rows.map(r => new Date(r.deadline_at).getTime())));
+  const deadline = rows.length > 0
+    ? new Date(Math.min(...rows.map(r => new Date(r.deadline_at).getTime())))
+    : now;
+
+  const claimOutcome = async (intendedOutcome: 'delivered' | 'resolved'): Promise<boolean> => {
+    const { data, error } = await supabase.rpc('claim_stage_3_outcome', {
+      p_escalation_event_id: stage3Event.id,
+      p_intended_outcome: intendedOutcome,
+    });
+    if (error) {
+      console.error(
+        `[check-missed-checkins] Failed to claim Stage 3 outcome for ${user.user_id}:`,
+        error.message,
+      );
+      return false;
+    }
+    return data === true;
+  };
+
+  const completeOutcome = async (outcome: 'delivered' | 'resolved' | 'failed'): Promise<boolean> => {
+    const { data, error } = await supabase.rpc('complete_stage_3_outcome', {
+      p_escalation_event_id: stage3Event.id,
+      p_outcome: outcome,
+    });
+    if (error) {
+      console.error(
+        `[check-missed-checkins] Failed to complete Stage 3 outcome for ${user.user_id}:`,
+        error.message,
+      );
+      return false;
+    }
+    return data === true;
+  };
+
+  const deliverClaimedMessages = async (): Promise<boolean> => {
+    if (!await claimOutcome('delivered')) return false;
+
+    const delivered = await deliverMessages(
+      supabase,
+      user,
+      resendApiKey,
+      fromEmail,
+      escrowSecretKey,
+    );
+    await completeOutcome(delivered ? 'delivered' : 'failed');
+    return delivered;
+  };
+
+  // No confirmation rows may mean there were no caregivers, or that setup is
+  // incomplete. The database transaction distinguishes those cases and only
+  // permits immediate delivery when there are truly no accepted caregivers.
+  if (rows.length === 0) {
+    console.warn(
+      `[check-missed-checkins] No confirmation rows for ${user.user_id}; evaluating an atomic delivery claim.`,
+    );
+    return await deliverClaimedMessages();
+  }
 
   // ── Priority 1: Any caregiver said NOT okay → deliver immediately ──────────
   if (hasNotOkay) {
@@ -507,25 +692,19 @@ async function processStage3Pending(
       `[check-missed-checkins] Caregiver ${responder.caregiver_user_id} confirmed NOT okay ` +
       `for ${user.user_id} — delivering messages now.`,
     );
-    await deliverMessages(supabase, user, resendApiKey, fromEmail, escrowSecretKey);
-    await supabase.from('escalation_events').insert({
-      user_id: user.user_id,
-      stage: 'stage_3_delivered',
-    });
-    return true;
+    return await deliverClaimedMessages();
   }
 
-  // ── Priority 2: At least one 'okay' and none 'not_okay' → resolve ─────────
-  if (hasOkay && !hasNotOkay) {
-    const responder = rows.find(r => r.status === 'person_okay')!;
+  // ── Priority 2: unanimous 'okay' resolves the escalation ──────────────────
+  // A single early response must never prevent a later caregiver from reporting
+  // an emergency. The claim RPC rechecks that every accepted caregiver has a
+  // row and that all rows are okay while holding the required locks.
+  if (allOkay) {
+    if (!await claimOutcome('resolved')) return false;
+
     console.log(
-      `[check-missed-checkins] Caregiver ${responder.caregiver_user_id} confirmed OKAY ` +
-      `for ${user.user_id} — escalation resolved, no messages sent.`,
+      `[check-missed-checkins] All caregivers confirmed OKAY for ${user.user_id}; resolving escalation.`,
     );
-    await supabase.from('escalation_events').insert({
-      user_id: user.user_id,
-      stage: 'stage_3_resolved',
-    });
 
     // Ensure check_ins has a record for today so the user is marked as checked in
     const todayStart = new Date();
@@ -539,28 +718,31 @@ async function processStage3Pending(
       .maybeSingle();
 
     if (!existingCi) {
-      await supabase.from('check_ins').insert({
+      const { error: checkInInsertError } = await supabase.from('check_ins').insert({
         user_id: user.user_id,
         checked_in_at: new Date().toISOString(),
       });
+      if (checkInInsertError) {
+        console.error(
+          `[check-missed-checkins] Failed to reset check-in for ${user.user_id}:`,
+          checkInInsertError.message,
+        );
+        await completeOutcome('failed');
+        return false;
+      }
       console.log(`[check-missed-checkins] Inserted check_in for ${user.user_id} upon resolution.`);
     }
 
-    return true;
+    return await completeOutcome('resolved');
   }
 
-  // ── Priority 3: All still pending + deadline passed → auto-deliver ─────────
-  if (allPending && now >= deadline) {
+  // ── Priority 3: deadline reached without unanimous confirmation ────────────
+  if (now >= deadline) {
     console.log(
       `[check-missed-checkins] 36-hour caregiver timeout reached for ${user.user_id} ` +
       '— auto-delivering messages.',
     );
-    await deliverMessages(supabase, user, resendApiKey, fromEmail, escrowSecretKey);
-    await supabase.from('escalation_events').insert({
-      user_id: user.user_id,
-      stage: 'stage_3_delivered',
-    });
-    return true;
+    return await deliverClaimedMessages();
   }
 
   // Still waiting — log remaining time
@@ -577,30 +759,82 @@ async function processStage3Pending(
 /**
  * Delivers all `status = 'active'` messages for the given user via Resend email.
  *
- * Decryption strategy (see messages/SECURITY.md for full architecture):
- *   - Messages use a dual-envelope v2 format.
- *   - The Escrow Private Key (ESCROW_PRIVATE_KEY secret) unseals Envelope B to
- *     recover the Message Data Key (MDK), which is then used to decrypt the body.
- *   - If ESCROW_PRIVATE_KEY is absent OR decryption fails (v1 legacy / no escrow
- *     envelope), falls back to a generic "open PearTap" email so delivery never
- *     silently drops — the recipient always gets notified.
- *
- * Retry safety: messages are only marked `sent` after a successful Resend response.
- * If Resend fails, the message stays `active` so the next cron run can retry.
+ * Each message is atomically claimed as `sending` before a provider request. It
+ * carries a stable Resend idempotency key, so a worker that crashes after sending
+ * cannot duplicate the email when the claim is later reclaimed. A message that
+ * cannot be escrow-decrypted is never replaced with an unauthenticated fallback:
+ * it stays active and the Stage 3 outcome remains retryable for operator recovery.
  */
 // deno-lint-ignore no-explicit-any
 async function deliverMessages(
   // deno-lint-ignore no-explicit-any
   supabase: any,
   user: OverdueUser,
-  resendApiKey: string,
+  resendApiKey: string | null,
   fromEmail: string,
   escrowSecretKey: Uint8Array | null,
-): Promise<void> {
-  // Fetch active messages including the encrypted body
+): Promise<boolean> {
+  if (!resendApiKey) {
+    console.error('[check-missed-checkins] RESEND_API_KEY is not configured; final-message delivery remains pending.');
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  const reclaimBefore = new Date(Date.now() - DELIVERY_RECLAIM_AFTER_MS).toISOString();
+  const idempotencyWindowStart = new Date(
+    Date.now() - DELIVERY_IDEMPOTENCY_WINDOW_MS,
+  ).toISOString();
+
+  // A previous worker may have stopped after claiming the record but before
+  // completion. Releasing only stale, provider-idempotent claims keeps
+  // concurrent workers isolated without risking a duplicate after Resend's
+  // idempotency retention window has elapsed.
+  const { error: reclaimError } = await supabase
+    .from('messages')
+    .update({ status: 'active', delivery_started_at: null, updated_at: now })
+    .eq('user_id', user.user_id)
+    .eq('status', 'sending')
+    .lt('delivery_started_at', reclaimBefore)
+    .gt('delivery_started_at', idempotencyWindowStart);
+
+  if (reclaimError) {
+    console.error(
+      `[check-missed-checkins] Failed to reclaim stale delivery claims for ${user.user_id}:`,
+      reclaimError.message,
+    );
+    return false;
+  }
+
+  // Do not declare the Stage 3 outcome complete while another worker still
+  // owns a message claim. This also covers the narrow case where a provider
+  // accepted an email but the subsequent `sent` status update failed. A claim
+  // older than the provider's idempotency window deliberately remains here for
+  // manual recovery rather than risking duplicate delivery.
+  const { count: inFlightCount, error: inFlightError } = await supabase
+    .from('messages')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', user.user_id)
+    .eq('status', 'sending');
+
+  if (inFlightError) {
+    console.error(
+      `[check-missed-checkins] Failed to inspect in-flight deliveries for ${user.user_id}:`,
+      inFlightError.message,
+    );
+    return false;
+  }
+  if ((inFlightCount ?? 0) > 0) {
+    console.warn(
+      `[check-missed-checkins] Waiting for ${(inFlightCount ?? 0)} in-flight message delivery claim(s) for ${user.user_id}.`,
+    );
+    return false;
+  }
+
+  // Fetch active messages including the encrypted body and immutable sender
+  // snapshot. The snapshot also makes the provider request deterministic.
   const { data: messages, error: msgError } = await supabase
     .from('messages')
-    .select('id, recipient_name, recipient_email, body')
+    .select('id, recipient_name, recipient_email, body, sender_name, delivery_idempotency_key')
     .eq('user_id', user.user_id)
     .eq('status', 'active');
 
@@ -609,49 +843,73 @@ async function deliverMessages(
       `[check-missed-checkins] Failed to fetch messages for ${user.user_id}:`,
       msgError.message,
     );
-    return;
+    return false;
   }
 
-  const displayName = user.name?.trim() || 'Someone important to you';
+  let failedDeliveries = 0;
 
   for (const msg of messages ?? []) {
-    if (!msg.recipient_email) {
-      console.warn(`[check-missed-checkins] Message ${msg.id} has no recipient_email — skipping.`);
+    const claimedAt = new Date().toISOString();
+    const { data: claimedMessage, error: claimError } = await supabase
+      .from('messages')
+      .update({ status: 'sending', delivery_started_at: claimedAt, updated_at: claimedAt })
+      .eq('id', msg.id)
+      .eq('status', 'active')
+      .select('id, recipient_name, recipient_email, body, sender_name, delivery_idempotency_key')
+      .maybeSingle();
+
+    if (claimError) {
+      console.error(`[check-missed-checkins] Failed to claim message ${msg.id}:`, claimError.message);
+      failedDeliveries += 1;
+      continue;
+    }
+    if (!claimedMessage) {
+      // A different worker claimed it between our select and update.
       continue;
     }
 
-    // ── Attempt escrow decryption ──────────────────────────────────────────────
-    let decryptedBody: string | null = null;
-    if (escrowSecretKey && msg.body) {
-      decryptedBody = tryDecryptEscrow(msg.body, escrowSecretKey);
-      if (decryptedBody) {
-        console.log(`[check-missed-checkins] Successfully decrypted message ${msg.id} via escrow.`);
-      } else {
-        console.warn(
-          `[check-missed-checkins] Escrow decryption returned null for message ${msg.id} — ` +
-          'sending link-to-app fallback.',
-        );
+    const releaseClaim = async (reason: string): Promise<void> => {
+      const { error } = await supabase
+        .from('messages')
+        .update({ status: 'active', delivery_started_at: null, updated_at: new Date().toISOString() })
+        .eq('id', claimedMessage.id)
+        .eq('status', 'sending');
+      if (error) {
+        console.error(`[check-missed-checkins] Failed to release message ${claimedMessage.id} (${reason}):`, error.message);
       }
-    } else if (!escrowSecretKey) {
-      console.warn(
-        `[check-missed-checkins] ESCROW_PRIVATE_KEY not set — sending link-to-app fallback for message ${msg.id}.`,
-      );
+    };
+
+    if (!claimedMessage.recipient_email) {
+      console.error(`[check-missed-checkins] Message ${claimedMessage.id} has no recipient email.`);
+      await releaseClaim('recipient email missing');
+      failedDeliveries += 1;
+      continue;
     }
 
-    const safeRecipientName = escapeHtml(msg.recipient_name?.trim() || 'Friend');
+    if (!escrowSecretKey || !claimedMessage.body) {
+      console.error(
+        `[check-missed-checkins] Cannot decrypt message ${claimedMessage.id}: server escrow key or ciphertext is absent.`,
+      );
+      await releaseClaim('escrow key or ciphertext missing');
+      failedDeliveries += 1;
+      continue;
+    }
+
+    const decryptedBody = tryDecryptEscrow(claimedMessage.body, escrowSecretKey);
+    if (!decryptedBody) {
+      console.error(`[check-missed-checkins] Cannot decrypt message ${claimedMessage.id}; retaining it for recovery.`);
+      await releaseClaim('escrow decryption failed');
+      failedDeliveries += 1;
+      continue;
+    }
+
+    const displayName = claimedMessage.sender_name?.trim() || 'Someone important to you';
+    const safeRecipientName = escapeHtml(claimedMessage.recipient_name?.trim() || 'Friend');
     const safeSenderName = escapeHtml(displayName);
     const emailSubject = `An important message from ${displayName}`;
 
-    // ── Build HTML email ───────────────────────────────────────────────────────
-    // Two variants:
-    //   A) Decrypted: shows the actual plaintext message body
-    //   B) Fallback: generic "open PearTap" prompt (no body available)
-    let messageSection: string;
-    let textFallback: string;
-
-    if (decryptedBody) {
-      const safeBody = escapeHtml(decryptedBody).replace(/\n/g, '<br>');
-      messageSection = `
+    const safeBody = escapeHtml(decryptedBody).replace(/\n/g, '<br>');
+    const messageSection = `
     <p class="text">
       Hello ${safeRecipientName},<br><br>
       <strong>${safeSenderName}</strong> has left you a personal message through PearTap.
@@ -667,7 +925,7 @@ async function deliverMessages(
       or contact emergency services if necessary.
     </p>`;
 
-      textFallback = `Hello ${msg.recipient_name?.trim() || 'Friend'},
+    const textFallback = `Hello ${claimedMessage.recipient_name?.trim() || 'Friend'},
 
 ${displayName} has left you an important message:
 
@@ -676,38 +934,6 @@ ${displayName} has left you an important message:
 If you are concerned about their wellbeing, please try to reach them directly or contact emergency services if necessary.
 
 — PearTap (sent automatically because ${displayName} missed their scheduled check-in)`.trim();
-    } else {
-      // Fallback: escrow decryption not available (v1 message or key missing)
-      messageSection = `
-    <p class="text">
-      Hello ${safeRecipientName},<br><br>
-      <strong>${safeSenderName}</strong> has left you an important message through PearTap,
-      their personal check-in safety app. This message was scheduled to reach you if they
-      missed their regular check-in — which has now occurred.
-    </p>
-    <div class="notice">
-      <div class="notice-label">🔒 Encrypted Message</div>
-      <div class="notice-text">
-        This message is end-to-end encrypted and must be read inside the PearTap app.
-        Please download PearTap and sign in using the email address
-        <strong>${safeSenderName}</strong> may have shared with you.
-      </div>
-    </div>
-    <p class="text">
-      If you are concerned about their wellbeing, please try to reach them directly
-      or contact emergency services if necessary.
-    </p>`;
-
-      textFallback = `Hello ${msg.recipient_name?.trim() || 'Friend'},
-
-${displayName} has left you an important message through PearTap, their personal check-in safety app.
-
-This message is encrypted and can only be read inside the PearTap app. Please download PearTap and sign in to read it.
-
-If you are concerned about their wellbeing, please try to reach them directly or contact emergency services if necessary.
-
-— PearTap (sent automatically because ${displayName} missed their scheduled check-in)`.trim();
-    }
 
     const htmlBody = `<!DOCTYPE html>
 <html lang="en">
@@ -724,9 +950,6 @@ If you are concerned about their wellbeing, please try to reach them directly or
     .message-card{background:#F0FDF4;border:1.5px solid #86EFAC;border-radius:12px;padding:20px 22px;margin:24px 0}
     .message-label{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:#16A34A;margin-bottom:12px}
     .message-body{font-size:15px;color:#14532D;line-height:1.75;white-space:pre-wrap;word-break:break-word}
-    .notice{background:#FFF7ED;border:1.5px solid #F97316;border-radius:12px;padding:18px 20px;margin:28px 0}
-    .notice-label{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:#EA580C;margin-bottom:8px}
-    .notice-text{font-size:14px;color:#7C2D12;line-height:1.6}
     .footer{font-size:12px;color:#94A3B8;margin-top:28px;line-height:1.5;border-top:1px solid #F1F5F9;padding-top:20px}
   </style>
 </head>
@@ -750,10 +973,11 @@ If you are concerned about their wellbeing, please try to reach them directly or
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${resendApiKey}`,
+          'Idempotency-Key': `final-message/${claimedMessage.delivery_idempotency_key}`,
         },
         body: JSON.stringify({
           from: fromEmail,
-          to: [msg.recipient_email],
+          to: [claimedMessage.recipient_email],
           subject: emailSubject,
           html: htmlBody,
           text: textFallback,
@@ -764,39 +988,46 @@ If you are concerned about their wellbeing, please try to reach them directly or
 
       if (!resendResponse.ok) {
         console.error(
-          `[check-missed-checkins] Resend failed for message ${msg.id}:`,
+          `[check-missed-checkins] Resend failed for message ${claimedMessage.id}:`,
           resendResponse.status,
           resendData?.message,
         );
-        continue; // leave status = 'active' so next cron run retries
+        await releaseClaim('Resend rejected delivery');
+        failedDeliveries += 1;
+        continue;
       }
 
-      const decryptMode = decryptedBody ? 'decrypted' : 'link-to-app fallback';
       console.log(
-        `[check-missed-checkins] Message ${msg.id} delivered via Resend ` +
-        `(${decryptMode}, resendId: ${resendData?.id})`,
+        `[check-missed-checkins] Message ${claimedMessage.id} delivered via Resend ` +
+        `(resendId: ${resendData?.id})`,
       );
     } catch (err) {
       console.error(
-        `[check-missed-checkins] Resend network error for message ${msg.id}:`,
+        `[check-missed-checkins] Resend network error for message ${claimedMessage.id}:`,
         err,
       );
+      await releaseClaim('Resend network error');
+      failedDeliveries += 1;
       continue;
     }
 
     // Mark as sent only after confirmed delivery
     const { error: updateError } = await supabase
       .from('messages')
-      .update({ status: 'sent', updated_at: new Date().toISOString() })
-      .eq('id', msg.id);
+      .update({ status: 'sent', delivery_started_at: null, updated_at: new Date().toISOString() })
+      .eq('id', claimedMessage.id)
+      .eq('status', 'sending');
 
     if (updateError) {
       console.error(
-        `[check-missed-checkins] Failed to mark message ${msg.id} as sent:`,
+        `[check-missed-checkins] Failed to mark message ${claimedMessage.id} as sent:`,
         updateError.message,
       );
+      failedDeliveries += 1;
     }
   }
+
+  return failedDeliveries === 0;
 }
 
 // ── Escalation state machine (Gap 3) ─────────────────────────────────────────
@@ -823,14 +1054,23 @@ async function processOverdueUser(
   // deno-lint-ignore no-explicit-any
   supabase: any,
   user: OverdueUser,
-  resendApiKey: string,
+  resendApiKey: string | null,
   fromEmail: string,
   escrowSecretKey: Uint8Array | null,
 ): Promise<boolean> {
-  const { data: events, error: evtError } = await supabase
+  let eventsQuery = supabase
     .from('escalation_events')
     .select('id, user_id, stage, created_at')
-    .eq('user_id', user.user_id)
+    .eq('user_id', user.user_id);
+
+  // Escalation rows are append-only. A new check-in begins a fresh safety
+  // cycle, so an old Stage 1 must never turn tomorrow's missed reminder into
+  // Stage 2.
+  if (user.last_check_in) {
+    eventsQuery = eventsQuery.gt('created_at', user.last_check_in);
+  }
+
+  const { data: events, error: evtError } = await eventsQuery
     .order('created_at', { ascending: false })
     .limit(1);
 
@@ -909,7 +1149,7 @@ Deno.serve(async (req) => {
 
   try {
     // ── 1. Validate required secrets ──────────────────────────────────────────
-    const serviceRoleKey = Deno.env.get('SERVICE_ROLE_KEY');
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SERVICE_ROLE_KEY');
     if (!serviceRoleKey) {
       console.error('[check-missed-checkins] SERVICE_ROLE_KEY secret is not configured.');
       return new Response(
@@ -918,19 +1158,17 @@ Deno.serve(async (req) => {
       );
     }
 
-    const resendApiKey = Deno.env.get('RESEND_API_KEY');
+    const resendApiKey = Deno.env.get('RESEND_API_KEY') ?? null;
     if (!resendApiKey) {
-      console.error('[check-missed-checkins] RESEND_API_KEY secret is not configured.');
-      return new Response(
-        JSON.stringify({ error: 'RESEND_API_KEY secret is not configured.' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
+      // Stage 1 and Stage 2 are push-only. Do not suppress a safety reminder
+      // merely because the final-message email provider is not configured.
+      console.error('[check-missed-checkins] RESEND_API_KEY is not configured; only final-message delivery is disabled.');
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
     const fromEmail = Deno.env.get('RESEND_FROM_EMAIL') || 'PearTap <noreply@qrmint.online>';
 
-    // ── Load Escrow Private Key (optional — falls back gracefully if absent) ──
+    // ── Load Escrow Private Key ──────────────────────────────────────────────
     // The key is a base64url-encoded 32-byte X25519 private key stored as a
     // Supabase secret. It MUST NOT be logged or included in any response.
     let escrowSecretKey: Uint8Array | null = null;
@@ -942,17 +1180,17 @@ Deno.serve(async (req) => {
           console.error(
             `[check-missed-checkins] ESCROW_PRIVATE_KEY has wrong length: ` +
             `expected ${nacl.box.secretKeyLength} bytes, got ${keyBytes.length}. ` +
-            'Will fall back to link-to-app email.',
+            'Messages requiring escrow decryption will remain active for recovery.',
           );
         } else {
           escrowSecretKey = keyBytes;
           console.log('[check-missed-checkins] Escrow private key loaded — real message bodies will be decrypted.');
         }
       } catch (err) {
-        console.error('[check-missed-checkins] Failed to decode ESCROW_PRIVATE_KEY:', err, '— will fall back to link-to-app email.');
+        console.error('[check-missed-checkins] Failed to decode ESCROW_PRIVATE_KEY:', err, '— delivery will remain retryable.');
       }
     } else {
-      console.warn('[check-missed-checkins] ESCROW_PRIVATE_KEY not configured — messages will be sent as link-to-app fallback.');
+      console.error('[check-missed-checkins] ESCROW_PRIVATE_KEY not configured — encrypted messages cannot be released.');
     }
 
     // ── 2. Authenticate the incoming request ──────────────────────────────────
@@ -982,7 +1220,7 @@ Deno.serve(async (req) => {
     // ── 4. Gap 1: Fetch all profiles that have check_in_frequency_days set ────
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('id, name, check_in_frequency_days, grace_period_hours')
+      .select('id, name, check_in_frequency_days, reminder_time, time_zone, grace_period_hours, created_at')
       .not('check_in_frequency_days', 'is', null);
 
     if (profilesError) {
@@ -1001,10 +1239,55 @@ Deno.serve(async (req) => {
       );
     }
 
+    // ── 4b. Fetch all caregiver_user_ids to exclude from escalation ───────────
+    // When a caregiver signs up they get an auto-created profiles row with
+    // default check_in_frequency_days = 1.  Without this filter the escalation
+    // engine would treat caregivers as overdue monitored persons and fire
+    // Stage 1 / 2 / 3 for them — which is wrong.
+    //
+    // A user is excluded if they appear as caregiver_user_id in ANY caregivers
+    // row (accepted or pending), because even a pending caregiver has signed up
+    // and should not be monitored by this system.
+    const { data: caregiverRows, error: caregiverError } = await supabase
+      .from('caregivers')
+      .select('caregiver_user_id')
+      .not('caregiver_user_id', 'is', null);
+
+    if (caregiverError) {
+      console.error('[check-missed-checkins] Failed to fetch caregiver_user_ids:', caregiverError.message);
+      return new Response(
+        JSON.stringify({ error: 'Failed to fetch caregiver records.' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const caregiverUserIds = new Set<string>(
+      (caregiverRows ?? []).map((r: { caregiver_user_id: string }) => r.caregiver_user_id),
+    );
+
+    // Filter out profiles that belong to caregiver-only accounts
+    const monitoredProfiles = profiles.filter(
+      (p: { id: string }) => !caregiverUserIds.has(p.id),
+    );
+
+    console.log(
+      `[check-missed-checkins] Total profiles: ${profiles.length}, ` +
+      `Caregivers excluded: ${profiles.length - monitoredProfiles.length}, ` +
+      `Monitored persons: ${monitoredProfiles.length}`,
+    );
+
+    if (monitoredProfiles.length === 0) {
+      console.log('[check-missed-checkins] No monitored persons to process — nothing to do.');
+      return new Response(
+        JSON.stringify({ processed: 0, escalated: 0, durationMs: Date.now() - startTime }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
     // ── 5. Gap 1: Fetch last check-in per user (single batch query) ───────────
     // Fetching all check-ins in one query and building a Map is more efficient
     // than N per-user queries, especially as the user base grows.
-    const userIds = profiles.map((p: { id: string }) => p.id);
+    const userIds = monitoredProfiles.map((p: { id: string }) => p.id);
 
     const { data: lastCheckIns, error: checkInError } = await supabase
       .from('check_ins')
@@ -1035,39 +1318,49 @@ Deno.serve(async (req) => {
     const now = new Date();
     const overdueUsers: OverdueUser[] = [];
 
-    for (const profile of profiles) {
+    for (const profile of monitoredProfiles) {
       const lastCheckIn = lastCheckInMap.get(profile.id) ?? null;
 
+      const dueAt = scheduledDueAt(
+        lastCheckIn,
+        profile.created_at,
+        profile.check_in_frequency_days,
+        profile.reminder_time,
+        profile.time_zone,
+      );
+
+      if (now < dueAt) {
+        continue;
+      }
+
       if (!lastCheckIn) {
-        // Never checked in → always overdue
+        // A never-checked-in account becomes due at its first configured
+        // reminder time, not immediately when the account is created.
         overdueUsers.push({
           user_id: profile.id,
           name: profile.name,
           check_in_frequency_days: profile.check_in_frequency_days,
+          reminder_time: profile.reminder_time,
+          time_zone: profile.time_zone,
           grace_period_hours: profile.grace_period_hours,
           last_check_in: null,
         });
         continue;
       }
 
-      const dueAt = new Date(
-        new Date(lastCheckIn).getTime() +
-          profile.check_in_frequency_days * 24 * 60 * 60 * 1000,
-      );
-
-      if (now >= dueAt) {
-        overdueUsers.push({
-          user_id: profile.id,
-          name: profile.name,
-          check_in_frequency_days: profile.check_in_frequency_days,
-          grace_period_hours: profile.grace_period_hours,
-          last_check_in: lastCheckIn,
-        });
-      }
+      overdueUsers.push({
+        user_id: profile.id,
+        name: profile.name,
+        check_in_frequency_days: profile.check_in_frequency_days,
+        reminder_time: profile.reminder_time,
+        time_zone: profile.time_zone,
+        grace_period_hours: profile.grace_period_hours,
+        last_check_in: lastCheckIn,
+      });
     }
 
     console.log(
-      `[check-missed-checkins] Profiles: ${profiles.length}, Overdue: ${overdueUsers.length}`,
+      `[check-missed-checkins] Monitored persons: ${monitoredProfiles.length}, Overdue: ${overdueUsers.length}`,
     );
 
     // ── 7. Process each overdue user through the escalation state machine ─────

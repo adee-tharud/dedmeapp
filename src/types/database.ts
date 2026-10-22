@@ -1,7 +1,7 @@
 /**
  * Database types — manually maintained in sync with Supabase migrations.
  *
- * Last updated: migration 20261016100000_caregiver_confirmations
+ * Last updated: migration 20261019000000_harden_authorization_and_delivery
  *
  * Sync command: `npx supabase gen types typescript --project-id <id> > src/types/database.ts`
  */
@@ -16,7 +16,10 @@ export interface Database {
           name: string | null;
           check_in_frequency_days: number;
           reminder_time: string;
+          time_zone: string;
           grace_period_hours: number;
+          /** Null until server-verified PearTap onboarding is complete. */
+          onboarding_completed_at: string | null;
           created_at: string;
         };
         Insert: {
@@ -24,7 +27,9 @@ export interface Database {
           name?: string | null;
           check_in_frequency_days?: number;
           reminder_time?: string;
+          time_zone?: string;
           grace_period_hours?: number;
+          onboarding_completed_at?: never;
           created_at?: string;
         };
         Update: {
@@ -32,7 +37,9 @@ export interface Database {
           name?: string | null;
           check_in_frequency_days?: number;
           reminder_time?: string;
+          time_zone?: string;
           grace_period_hours?: number;
+          onboarding_completed_at?: never;
           created_at?: string;
         };
         Relationships: [];
@@ -117,7 +124,13 @@ export interface Database {
           recipient_phone: string | null;
           body: string;
           timing_type: string;
-          status: 'draft' | 'active' | 'sent';
+          status: 'draft' | 'active' | 'sending' | 'sent';
+          /** Set only while the service-role delivery worker owns a send attempt. */
+          delivery_started_at: string | null;
+          /** Stable provider idempotency key, generated server-side. */
+          delivery_idempotency_key: string;
+          /** Sender name snapshotted by a database trigger at message creation. */
+          sender_name: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -129,7 +142,10 @@ export interface Database {
           recipient_phone?: string | null;
           body: string;
           timing_type?: string;
-          status?: 'draft' | 'active' | 'sent';
+          status?: 'draft' | 'active';
+          delivery_started_at?: never;
+          delivery_idempotency_key?: never;
+          sender_name?: never;
           created_at?: string;
           updated_at?: string;
         };
@@ -141,7 +157,10 @@ export interface Database {
           recipient_phone?: string | null;
           body?: string;
           timing_type?: string;
-          status?: 'draft' | 'active' | 'sent';
+          status?: 'draft' | 'active' | 'sending' | 'sent';
+          delivery_started_at?: string | null;
+          delivery_idempotency_key?: string;
+          sender_name?: string | null;
           created_at?: string;
           updated_at?: string;
         };

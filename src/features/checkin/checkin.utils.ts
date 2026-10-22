@@ -49,3 +49,40 @@ export function nextCheckInDue(
   if (hours > 0) return d(hours, 'hour');
   return `${minutes} min`;
 }
+
+/**
+ * Whether the member has reached the configured local reminder time for the
+ * next calendar check-in. This mirrors the server's calendar-based schedule
+ * for the device's current time zone.
+ */
+export function isCheckInDue(
+  lastCheckedInAt: string | null | undefined,
+  frequencyDays: number,
+  reminderTime: string | null | undefined,
+): boolean {
+  const now = new Date();
+  const [hours = '20', minutes = '00'] = (reminderTime ?? '20:00').split(':');
+  const reminderHour = Number.parseInt(hours, 10);
+  const reminderMinute = Number.parseInt(minutes, 10);
+  const dueToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    Number.isFinite(reminderHour) ? reminderHour : 20,
+    Number.isFinite(reminderMinute) ? reminderMinute : 0,
+    0,
+    0,
+  );
+
+  if (now < dueToday) return false;
+  if (!lastCheckedInAt) return true;
+
+  const last = new Date(lastCheckedInAt);
+  const lastCalendarDay = new Date(last.getFullYear(), last.getMonth(), last.getDate());
+  const todayCalendarDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const daysSinceLastCheckIn = Math.floor(
+    (todayCalendarDay.getTime() - lastCalendarDay.getTime()) / (24 * 60 * 60 * 1000),
+  );
+
+  return daysSinceLastCheckIn >= Math.max(1, frequencyDays);
+}

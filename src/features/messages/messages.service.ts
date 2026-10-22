@@ -42,7 +42,7 @@ export interface UpdateMessageInput {
   recipientPhone?: string;
   body?:           string;       // plaintext — encrypted before hitting the network
   timingType?:     string;
-  status?:         'draft' | 'active' | 'sent';
+  status?:         'draft' | 'active';
 }
 
 // ── Queries ───────────────────────────────────────────────────────────────────

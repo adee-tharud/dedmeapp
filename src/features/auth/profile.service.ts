@@ -10,6 +10,8 @@ type ProfileRow    = Database['public']['Tables']['profiles']['Row'];
 type ProfileInsert = Database['public']['Tables']['profiles']['Insert'];
 type ProfileUpdate = Database['public']['Tables']['profiles']['Update'];
 
+export type OnboardingStatus = 'complete' | 'incomplete';
+
 /**
  * Fetch the current user's profile row.
  * Returns null if the row does not exist yet.
@@ -57,5 +59,42 @@ export async function updateProfile(
     .single();
 
   if (error) throw error;
+  return data as ProfileRow;
+}
+
+/**
+ * Records the device's IANA time zone so server-side reminder checks can use
+ * the same local clock the member sees in the app. This is deliberately best
+ * effort: an unavailable network must never block authentication.
+ */
+export async function syncProfileTimeZone(userId: string): Promise<void> {
+  if (!userId) return;
+
+  try {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!timeZone) return;
+    await updateProfile(userId, { time_zone: timeZone });
+  } catch (error) {
+    console.warn('[Profile] Failed to synchronize device time zone:', error);
+  }
+}
+
+/**
+ * Reads the server-managed onboarding state for the authenticated user's profile.
+ * A missing profile or a failed read is treated as incomplete by callers.
+ */
+export async function getOnboardingStatus(userId: string): Promise<OnboardingStatus> {
+  const profile = await getProfile(userId);
+  return profile?.onboarding_completed_at ? 'complete' : 'incomplete';
+}
+
+/**
+ * Completes monitored-member onboarding only after the database verifies that
+ * the account owns at least one caregiver record.
+ */
+export async function completeMemberOnboarding(): Promise<ProfileRow> {
+  const { data, error } = await (supabase.rpc as any)('complete_member_onboarding');
+  if (error) throw error;
+  if (!data) throw new Error('Could not complete account setup. Please try again.');
   return data as ProfileRow;
 }

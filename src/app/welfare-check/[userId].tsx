@@ -2,7 +2,7 @@
  * Welfare Check — the screen a caregiver sees when they tap the Stage 3
  * push notification. They have three possible actions:
  *
- *   ✅  "They're okay"    → sets status = 'person_okay'   → messages NOT sent
+ *   ✅  "They're okay"    → records a safe response; all caregivers must agree
  *   ❌  "They need help"  → sets status = 'person_not_okay' → triggers message delivery
  *   (ignore / dismiss)   → 36-hour auto-timeout eventually delivers messages
  *
@@ -90,7 +90,7 @@ export default function WelfareCheckScreen() {
 
     const confirmTitle   = decision === 'person_okay' ? 'Confirm they\'re safe' : 'Confirm emergency';
     const confirmMessage = decision === 'person_okay'
-      ? 'This will cancel the emergency message delivery. Only confirm if you have personally verified they are safe.'
+      ? 'This records your safety confirmation. Delivery is cancelled only if every caregiver confirms they are safe. Only confirm if you have personally verified this.'
       : 'This will trigger immediate delivery of their emergency messages to their designated contacts.';
 
     Alert.alert(confirmTitle, confirmMessage, [
