@@ -1239,10 +1239,55 @@ Deno.serve(async (req) => {
       );
     }
 
+    // ── 4b. Fetch all caregiver_user_ids to exclude from escalation ───────────
+    // When a caregiver signs up they get an auto-created profiles row with
+    // default check_in_frequency_days = 1.  Without this filter the escalation
+    // engine would treat caregivers as overdue monitored persons and fire
+    // Stage 1 / 2 / 3 for them — which is wrong.
+    //
+    // A user is excluded if they appear as caregiver_user_id in ANY caregivers
+    // row (accepted or pending), because even a pending caregiver has signed up
+    // and should not be monitored by this system.
+    const { data: caregiverRows, error: caregiverError } = await supabase
+      .from('caregivers')
+      .select('caregiver_user_id')
+      .not('caregiver_user_id', 'is', null);
+
+    if (caregiverError) {
+      console.error('[check-missed-checkins] Failed to fetch caregiver_user_ids:', caregiverError.message);
+      return new Response(
+        JSON.stringify({ error: 'Failed to fetch caregiver records.' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const caregiverUserIds = new Set<string>(
+      (caregiverRows ?? []).map((r: { caregiver_user_id: string }) => r.caregiver_user_id),
+    );
+
+    // Filter out profiles that belong to caregiver-only accounts
+    const monitoredProfiles = profiles.filter(
+      (p: { id: string }) => !caregiverUserIds.has(p.id),
+    );
+
+    console.log(
+      `[check-missed-checkins] Total profiles: ${profiles.length}, ` +
+      `Caregivers excluded: ${profiles.length - monitoredProfiles.length}, ` +
+      `Monitored persons: ${monitoredProfiles.length}`,
+    );
+
+    if (monitoredProfiles.length === 0) {
+      console.log('[check-missed-checkins] No monitored persons to process — nothing to do.');
+      return new Response(
+        JSON.stringify({ processed: 0, escalated: 0, durationMs: Date.now() - startTime }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
     // ── 5. Gap 1: Fetch last check-in per user (single batch query) ───────────
     // Fetching all check-ins in one query and building a Map is more efficient
     // than N per-user queries, especially as the user base grows.
-    const userIds = profiles.map((p: { id: string }) => p.id);
+    const userIds = monitoredProfiles.map((p: { id: string }) => p.id);
 
     const { data: lastCheckIns, error: checkInError } = await supabase
       .from('check_ins')
@@ -1273,7 +1318,7 @@ Deno.serve(async (req) => {
     const now = new Date();
     const overdueUsers: OverdueUser[] = [];
 
-    for (const profile of profiles) {
+    for (const profile of monitoredProfiles) {
       const lastCheckIn = lastCheckInMap.get(profile.id) ?? null;
 
       const dueAt = scheduledDueAt(
@@ -1315,7 +1360,7 @@ Deno.serve(async (req) => {
     }
 
     console.log(
-      `[check-missed-checkins] Profiles: ${profiles.length}, Overdue: ${overdueUsers.length}`,
+      `[check-missed-checkins] Monitored persons: ${monitoredProfiles.length}, Overdue: ${overdueUsers.length}`,
     );
 
     // ── 7. Process each overdue user through the escalation state machine ─────
