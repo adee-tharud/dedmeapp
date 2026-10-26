@@ -105,9 +105,9 @@ export default function WelfareCheckScreen() {
             {
               onSuccess: () => {
                 if (decision === 'person_okay') {
-                  router.replace('/(tabs)/caregiver-home');
+                  router.replace('/(tabs)/alerts');
                 } else {
-                  router.replace('/(tabs)/caregiver-home');
+                  router.replace('/(tabs)/alerts');
                 }
               },
               onError: (err: Error) => {
@@ -175,7 +175,7 @@ export default function WelfareCheckScreen() {
           </Text>
           <TouchableOpacity
             style={styles.backBtn}
-            onPress={() => router.replace('/(tabs)/caregiver-home')}
+            onPress={() => router.replace('/(tabs)/alerts')}
           >
             <Text style={styles.backBtnText}>Go back</Text>
           </TouchableOpacity>
@@ -195,7 +195,7 @@ export default function WelfareCheckScreen() {
           </Text>
           <TouchableOpacity
             style={styles.backBtn}
-            onPress={() => router.replace('/(tabs)/caregiver-home')}
+            onPress={() => router.replace('/(tabs)/alerts')}
           >
             <Text style={styles.backBtnText}>Go home</Text>
           </TouchableOpacity>

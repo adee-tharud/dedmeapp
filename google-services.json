@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "418613747240",
+    "project_id": "peartap-d1328",
+    "storage_bucket": "peartap-d1328.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:418613747240:android:fa3d72de721e601facdf1d",
+        "android_client_info": {
+          "package_name": "com.peartap.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBlyfoFSQB4pakMzPqwoJa1urZErd8P_fM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

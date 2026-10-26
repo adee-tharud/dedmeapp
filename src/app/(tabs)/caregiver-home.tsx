@@ -24,45 +24,24 @@ import {
   Platform,
   Animated,
   Pressable,
-  Alert,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
-import { avatarInitial, computeWatchStatus, timeUntilDue } from '@/utils';
-import { router } from 'expo-router';
+import { avatarInitial } from '@/utils';
 import { useAuth, setLastUserRole } from '@/features/auth';
 import { useCaregiverWatch, useAcceptCaregiverInvite } from '@/features/contacts';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type CheckInStatus = 'ok' | 'due' | 'overdue';
-
 interface WatchedPerson {
   id: string;
-  monitoredUserId: string;
   name: string;
   relationship: string;
-  status: CheckInStatus;
   lastCheckIn: string | null;
-  nextDue: string | null;
-  hasPendingWelfareCheck: boolean;
 }
-
-
-
-// ── Status config ─────────────────────────────────────────────────────────────
-
-const STATUS_CONFIG: Record<
-  CheckInStatus,
-  { bg: string; text: string; icon: string; label: string }
-> = {
-  ok:      { bg: colors.surface.success, text: colors.surface.successDark, icon: '✓', label: 'Checked in' },
-  due:     { bg: colors.surface.warningSubtle, text: colors.surface.warningDark, icon: '◷', label: 'Check-in due' },
-  overdue: { bg: colors.surface.danger, text: colors.surface.dangerText, icon: '⚠', label: 'Overdue' },
-};
 
 function avatarColors(index: number) {
   const palette = [
@@ -218,32 +197,10 @@ function AddInviteSheet({
 // ── Watched person card ───────────────────────────────────────────────────────
 
 function WatchedCard({ person, index }: { person: WatchedPerson; index: number }) {
-  const sc = STATUS_CONFIG[person.status];
   const av = avatarColors(index);
-  const isOverdue = person.status === 'overdue';
-  const hasWelfareCheck = person.hasPendingWelfareCheck;
 
   return (
-    <TouchableOpacity
-      style={[styles.card, hasWelfareCheck && styles.overdueCardBorder]}
-      activeOpacity={hasWelfareCheck ? 0.85 : 0.95}
-      onPress={() => {
-        if (hasWelfareCheck) {
-          router.push({
-            pathname: '/welfare-check/[userId]',
-            params: { userId: person.monitoredUserId },
-          });
-        } else if (isOverdue) {
-          Alert.alert(
-            'Check-in Overdue',
-            `${person.name} has missed their regular check-in. The system has sent them a direct reminder. If they do not check in after their grace period, you will receive an alert to perform a welfare check.`,
-            [{ text: 'OK' }],
-          );
-        }
-      }}
-      accessibilityRole="button"
-      accessibilityLabel={`${person.name}, ${sc.label}`}
-    >
+    <View style={styles.card} accessibilityLabel={`${person.name}, ${person.relationship}`}>
       <View style={[styles.avatar, { backgroundColor: av.bg }]}>
         <Text style={[styles.avatarText, { color: av.text }]}>
           {avatarInitial(person.name)}
@@ -251,39 +208,13 @@ function WatchedCard({ person, index }: { person: WatchedPerson; index: number }
       </View>
 
       <View style={styles.cardContent}>
-        <View style={styles.nameRow}>
-          <Text style={styles.personName}>{person.name}</Text>
-          <View style={[styles.statusBadge, { backgroundColor: sc.bg }]}>
-            <Text style={[styles.statusText, { color: sc.text }]}>
-              {sc.icon}  {sc.label}
-            </Text>
-          </View>
-        </View>
+        <Text style={styles.personName}>{person.name}</Text>
         <Text style={styles.relationship}>{person.relationship}</Text>
         {person.lastCheckIn && (
           <Text style={styles.lastCheckIn}>Last check-in: {person.lastCheckIn}</Text>
         )}
-        {hasWelfareCheck ? (
-          <Text style={[styles.nextDue, { color: colors.surface.dangerText, fontWeight: fontWeights.bold }]}>
-            Welfare check required • Tap to respond
-          </Text>
-        ) : isOverdue ? (
-          <Text style={[styles.nextDue, { color: colors.surface.warningDark }]}>
-            Missed check-in — reminder sent
-          </Text>
-        ) : person.status !== 'ok' && person.nextDue ? (
-          <Text style={[styles.nextDue, { color: sc.text }]}>
-            Due {person.nextDue}
-          </Text>
-        ) : null}
       </View>
-
-      <Ionicons
-        name="chevron-forward"
-        size={18}
-        color={hasWelfareCheck ? colors.surface.dangerText : colors.grey[300]}
-      />
-    </TouchableOpacity>
+    </View>
   );
 }
 
@@ -311,8 +242,6 @@ export default function CaregiverHomeScreen() {
   // Map WatchedPersonRow → WatchedPerson (UI shape)
   const watched: WatchedPerson[] = (watchedList ?? []).map(row => {
     const lastAt = row.lastCheckInAt;
-    const status = computeWatchStatus(lastAt, row.frequencyDays ?? 1);
-
     // Display the monitored person's name:
     // 1. Monitored person's profile name if available (e.g. "Alice")
     // 2. Or their relationship e.g. "Mother" / "Partner" (if not 'Other')
@@ -324,20 +253,13 @@ export default function CaregiverHomeScreen() {
         ? row.caregiver.relationship
         : 'Monitored person');
 
-    const until = lastAt ? timeUntilDue(lastAt, row.frequencyDays ?? 1) : null;
-    const nextDue = until === 'overdue' ? 'now' : until ? `in ${until}` : null;
-
     return {
       id: row.caregiver.id,
-      monitoredUserId: row.caregiver.user_id,
       name: displayName,
       relationship: row.caregiver.relationship ?? 'Monitored',
-      status,
       lastCheckIn: lastAt
         ? new Date(lastAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
         : null,
-      nextDue,
-      hasPendingWelfareCheck: row.hasPendingWelfareCheck ?? false,
     };
   });
 
@@ -361,27 +283,19 @@ export default function CaregiverHomeScreen() {
     });
   };
 
-  const overdueCount = watched.filter(p => p.status === 'overdue').length;
-  const dueCount     = watched.filter(p => p.status === 'due').length;
-
   return (
     <SafeAreaView style={styles.safe}>
       {/* ── Header ────────────────────────────────────────────────────────── */}
       <View style={styles.header}>
-        <View>
-          <Text style={styles.headerLabel}>Your watch</Text>
-          <Text style={styles.headerTitle}>People you&apos;re watching</Text>
+        <View style={styles.headerCopy}>
+          <Text style={styles.headerTitle}>A quiet kind{`\n`}of care.</Text>
+          <Text style={styles.headerSubtitle}>
+            You don&apos;t need to check in for them. Just be here when it matters.
+          </Text>
         </View>
 
-        {/* Right side: overdue badge + add button */}
+        {/* Add a person to watch */}
         <View style={styles.headerRight}>
-          {overdueCount > 0 && (
-            <View style={styles.alertBadge}>
-              <Text style={styles.alertBadgeText}>{overdueCount}</Text>
-            </View>
-          )}
-
-          {/* ── "+" Add invite code button ──────────────────────────────── */}
           <TouchableOpacity
             style={styles.addBtn}
             onPress={() => setSheetVisible(true)}
@@ -405,30 +319,6 @@ export default function CaregiverHomeScreen() {
           />
         }
       >
-        {/* Overdue banner */}
-        {overdueCount > 0 && (
-          <View style={styles.urgentBanner}>
-            <Ionicons name="warning-outline" size={20} color={colors.surface.dangerText} />
-            <Text style={styles.urgentText}>
-              {overdueCount === 1
-                ? '1 person has missed their check-in.'
-                : `${overdueCount} people have missed their check-ins.`}
-            </Text>
-          </View>
-        )}
-
-        {/* Due banner */}
-        {dueCount > 0 && overdueCount === 0 && (
-          <View style={styles.dueBanner}>
-            <Ionicons name="time-outline" size={18} color={colors.surface.warningDark} />
-            <Text style={styles.dueText}>
-              {dueCount === 1
-                ? '1 person has a check-in due.'
-                : `${dueCount} people have check-ins due.`}
-            </Text>
-          </View>
-        )}
-
         {/* Empty state */}
         {isEmpty && (
           <View style={styles.emptyState}>
@@ -477,14 +367,6 @@ export default function CaregiverHomeScreen() {
           </View>
         )}
 
-        {/* Info note */}
-        <View style={styles.infoNote}>
-          <Ionicons name="information-circle-outline" size={16} color={colors.brand[500]} />
-          <Text style={styles.infoNoteText}>
-            You&apos;ll receive a push notification whenever someone checks in or misses
-            a check-in. No action needed unless you see an overdue alert.
-          </Text>
-        </View>
       </ScrollView>
 
       {/* ── Add invite code bottom sheet ──────────────────────────────────── */}
@@ -509,39 +391,33 @@ const styles = StyleSheet.create({
   // Header
   header: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     paddingHorizontal: spacing[5],
-    paddingTop: spacing[4],
-    paddingBottom: spacing[4],
+    paddingTop: spacing[5],
+    paddingBottom: spacing[5],
   },
-  headerLabel: {
-    fontSize: fontSizes.xs,
-    fontWeight: fontWeights.bold,
-    color: colors.caregiver[700],
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    marginBottom: 2,
+  headerCopy: {
+    flex: 1,
+    paddingRight: spacing[4],
   },
   headerTitle: {
-    fontSize: fontSizes['2xl'],
+    fontSize: fontSizes['3xl'],
+    lineHeight: 36,
     fontWeight: fontWeights.extrabold,
     color: colors.brand[900],
-    letterSpacing: -0.5,
+    letterSpacing: -0.8,
+  },
+  headerSubtitle: {
+    marginTop: spacing[3],
+    color: colors.grey[600],
+    fontSize: fontSizes.md,
+    lineHeight: 23,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[3],
-  },
-  alertBadge: {
-    minWidth: 32, height: 32, borderRadius: 16,
-    backgroundColor: colors.surface.dangerText,
-    alignItems: 'center', justifyContent: 'center',
-    paddingHorizontal: spacing[2],
-  },
-  alertBadgeText: {
-    fontSize: fontSizes.sm, fontWeight: fontWeights.bold, color: colors.white,
   },
   addBtn: {
     width: 44, height: 44,
@@ -557,20 +433,6 @@ const styles = StyleSheet.create({
     paddingBottom: spacing[10],
     gap: spacing[4],
   },
-
-  // Banners
-  urgentBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing[3],
-    backgroundColor: colors.surface.danger, borderRadius: radii.lg,
-    borderWidth: 1, borderColor: colors.surface.dangerBorder, padding: spacing[4],
-  },
-  urgentText: { flex: 1, fontSize: fontSizes.sm, fontWeight: fontWeights.bold, color: colors.surface.dangerText },
-  dueBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing[3],
-    backgroundColor: colors.surface.warning, borderRadius: radii.lg,
-    borderWidth: 1, borderColor: colors.surface.warningBorder, padding: spacing[4],
-  },
-  dueText: { flex: 1, fontSize: fontSizes.sm, fontWeight: fontWeights.medium, color: colors.surface.warningText },
 
   // Empty state
   emptyState: { alignItems: 'center', gap: spacing[4], paddingVertical: spacing[8] },
@@ -602,23 +464,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white, borderRadius: radii.xl, padding: spacing[5],
     ...shadows.card,
   },
-  overdueCardBorder: {
-    borderWidth: 1.5,
-    borderColor: colors.surface.dangerBorder,
-  },
   avatar: {
     width: 54, height: 54, borderRadius: radii.lg,
     alignItems: 'center', justifyContent: 'center', flexShrink: 0,
   },
   avatarText: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold },
   cardContent: { flex: 1, gap: 4 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' },
   personName: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.brand[900] },
-  statusBadge: { borderRadius: radii.full, paddingHorizontal: spacing[2], paddingVertical: 2 },
-  statusText: { fontSize: 11, fontWeight: fontWeights.bold },
   relationship: { fontSize: fontSizes.sm, color: colors.grey[500] },
   lastCheckIn: { fontSize: fontSizes.xs, color: colors.grey[400] },
-  nextDue: { fontSize: fontSizes.xs, fontWeight: fontWeights.bold, marginTop: 2 },
 
   // "Add another" row at bottom of list
   addAnotherRow: {
@@ -633,17 +487,6 @@ const styles = StyleSheet.create({
   },
   addAnotherText: {
     flex: 1, fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.caregiver[700],
-  },
-
-  // Info note
-  infoNote: {
-    flexDirection: 'row', alignItems: 'flex-start', gap: spacing[3],
-    backgroundColor: colors.brand[50], borderRadius: radii.lg,
-    borderWidth: 1, borderColor: colors.brand[100], padding: spacing[4],
-  },
-  infoNoteText: {
-    flex: 1, fontSize: fontSizes.sm, color: colors.brand[700],
-    lineHeight: fontSizes.sm * 1.55,
   },
 
   // ── Bottom sheet ─────────────────────────────────────────────────────────────
