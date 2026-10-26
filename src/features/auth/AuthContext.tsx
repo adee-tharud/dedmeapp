@@ -73,6 +73,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
 
+    async function resolveUserRole(
+      userId: string,
+      cachedRole: 'caregiver' | 'user' | null = null,
+    ): Promise<'caregiver' | 'user' | null> {
+      if (cachedRole) return cachedRole;
+
+      try {
+        const { count, error } = await supabase
+          .from('caregivers')
+          .select('id', { count: 'exact', head: true })
+          .eq('caregiver_user_id', userId)
+          .eq('status', 'accepted');
+        if (error) throw error;
+
+        const role = count && count > 0 ? 'caregiver' : 'user';
+        await setLastUserRole(role);
+        return role;
+      } catch (error) {
+        console.warn('[Auth] Failed to deduce user role:', error);
+        return null;
+      }
+    }
+
     // Helper: Validates 30-day session lifetime; signs out if expired
     async function validateAndApplySession(currentSession: Session | null): Promise<Session | null> {
       if (!currentSession) {
@@ -122,24 +145,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (activeSession) {
             await setHasRegistered(true);
 
-            // Deduce role if not yet cached in SecureStore for this device
-            if (!activeRole && activeSession.user?.id) {
-              try {
-                const { count } = await supabase
-                  .from('caregivers')
-                  .select('id', { count: 'exact', head: true })
-                  .eq('caregiver_user_id', activeSession.user.id)
-                  .eq('status', 'accepted');
-                if (count && count > 0) {
-                  activeRole = 'caregiver';
-                  await setLastUserRole('caregiver');
-                } else {
-                  activeRole = 'user';
-                  await setLastUserRole('user');
-                }
-              } catch (roleErr) {
-                console.warn('[Auth] Failed to deduce initial user role:', roleErr);
-              }
+            if (activeSession.user?.id) {
+              activeRole = await resolveUserRole(activeSession.user.id, activeRole);
             }
             setUserRole(activeRole);
 
@@ -192,10 +199,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else if (event === 'SIGNED_IN') {
           await recordSessionStart();
           await setHasRegistered(true);
-          const nextOnboardingStatus = await readOnboardingStatus(newSession.user.id);
+          const [nextOnboardingStatus, nextRole] = await Promise.all([
+            readOnboardingStatus(newSession.user.id),
+            resolveUserRole(newSession.user.id),
+          ]);
           if (isMounted) {
             setSession(newSession);
             setOnboardingStatus(nextOnboardingStatus);
+            setUserRole(nextRole);
             setHasRegisteredState(true);
             setIsLoading(false);
           }

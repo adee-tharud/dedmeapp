@@ -362,7 +362,9 @@ async function sendExpoPush(
       body: JSON.stringify({ to: token, title, body, sound: 'default', data: data ?? {} }),
     });
     const respData = await response.json().catch(() => ({}));
-    const ticket = Array.isArray(respData?.data) ? respData.data[0] : null;
+    const ticket = Array.isArray(respData?.data)
+  ? respData.data[0]
+  : respData?.data;
     if (!response.ok || ticket?.status !== 'ok') {
       console.error('[check-missed-checkins] Expo Push API error:', response.status, respData);
       return false;
@@ -1149,7 +1151,7 @@ Deno.serve(async (req) => {
 
   try {
     // ── 1. Validate required secrets ──────────────────────────────────────────
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SERVICE_ROLE_KEY');
+    const serviceRoleKey = Deno.env.get('SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (!serviceRoleKey) {
       console.error('[check-missed-checkins] SERVICE_ROLE_KEY secret is not configured.');
       return new Response(

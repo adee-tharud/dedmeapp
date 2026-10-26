@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, fontWeights, spacing } from '../../theme/tokens';
 import { useAuth } from '../../features/auth/AuthContext';
 import { useCaregivers, useCaregiverWatch } from '../../features/contacts';
+import { computeWatchStatus } from '../../utils';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -97,6 +98,10 @@ export default function TabsLayout() {
 
   const isCaregiver = userRole === 'caregiver' || hasWatched;
   const isMember    = userRole === 'user' || (hasCaregivers || (!hasWatched && userRole !== 'caregiver'));
+  const caregiverAlertCount = (watchedList ?? []).filter(person =>
+    person.hasPendingWelfareCheck ||
+    computeWatchStatus(person.lastCheckInAt, person.frequencyDays ?? 1) !== 'ok',
+  ).length;
 
   // Helper: hide a tab without removing its route from the stack.
   // tabBarItemStyle: { display: 'none' } is the Expo Router-safe way to do this.
@@ -150,6 +155,23 @@ export default function TabsLayout() {
         }}
       />
 
+      {/* ── Alerts (caregiver) ─────────────────────────────────────────── */}
+      <Tabs.Screen
+        name="alerts"
+        options={{
+          ...(!isCaregiver ? hidden : {}),
+          tabBarIcon: ({ focused }) => (
+            <TabIcon
+              name="notifications-outline"
+              nameFocused="notifications"
+              label="Alerts"
+              focused={focused}
+              badge={caregiverAlertCount}
+            />
+          ),
+        }}
+      />
+
       {/* ── Messages ───────────────────────────────────────────────────── */}
       <Tabs.Screen
         name="messages"
@@ -170,6 +192,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="contacts"
         options={{
+          ...(isCaregiver ? hidden : {}),
           tabBarIcon: ({ focused }) => (
             <TabIcon
               name="people-outline"
