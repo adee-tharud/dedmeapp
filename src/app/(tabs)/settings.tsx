@@ -20,7 +20,7 @@ import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useProfile, useSignOut } from '@/features/auth';
-import { useUpdateSettings } from '@/features/settings';
+import { formatReminderTime, useUpdateSettings } from '@/features/settings';
 import { avatarInitial } from '@/utils';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -81,7 +81,7 @@ function SectionGroup({ title, rows }: { title?: string; rows: RowItem[] }) {
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
 export default function SettingsScreen() {
-  const { user } = useAuth();
+  const { user, userRole } = useAuth();
   const { data: profile, isLoading: profileLoading } = useProfile();
   const signOutMutation = useSignOut();
 
@@ -179,6 +179,33 @@ export default function SettingsScreen() {
           </View>
           <Ionicons name="chevron-forward" size={16} color={colors.grey[300]} />
         </TouchableOpacity>
+
+        {/* ── Safety plan ────────────────────────────────────────────────── */}
+        <SectionGroup
+          title="Your safety plan"
+          rows={[
+            ...(userRole === 'caregiver'
+              ? []
+              : [{
+                  type: 'link' as const,
+                  icon: 'time-outline',
+                  iconColor: colors.brand[700],
+                  iconBg: colors.brand[100],
+                  label: 'Check-in reminder',
+                  sublabel: `Every day · ${formatReminderTime(profile?.reminder_time)}`,
+                  onPress: () => router.push('/settings/rhythm'),
+                }]),
+            {
+              type: 'link',
+              icon: 'map-outline',
+              iconColor: colors.caregiver[700],
+              iconBg: colors.caregiver[50],
+              label: 'How PearTap works',
+              sublabel: 'See what happens if you miss a check-in',
+              onPress: () => router.push('/safety-plan'),
+            },
+          ]}
+        />
 
         {/* ── Privacy & Security ──────────────────────────────────────────  */}
         <SectionGroup
@@ -281,7 +308,7 @@ export default function SettingsScreen() {
         </View>
 
         {/* ── Version ───────────────────────────────────────────────────────  */}
-        <Text style={styles.version}>Deadme · v1.0.0</Text>
+        <Text style={styles.version}>PearTap · v1.0.0</Text>
       </ScrollView>
 
       {/* ── Edit Name Modal ──────────────────────────────────────────────── */}

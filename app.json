@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "deadme",
+    "name": "PearTap",
     "slug": "deadme",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -23,7 +23,6 @@
       },
       "package": "com.peartap.app",
       "googleServicesFile": "./google-services.json"
-
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -31,6 +30,15 @@
     },
     "plugins": [
       "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#E8F4FE",
+          "image": "./assets/splash-logo.png",
+          "imageWidth": 260,
+          "resizeMode": "contain"
+        }
+      ],
       [
         "expo-router",
         {
@@ -43,7 +51,8 @@
           "defaultChannel": "default"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "@react-native-community/datetimepicker"
     ],
     "extra": {
       "router": {

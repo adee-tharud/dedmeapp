@@ -21,6 +21,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
+import { formatReminderTime } from '@/features/settings';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useProfile, setLastUserRole } from '@/features/auth';
 import { useLatestCheckIn, useRecordCheckIn, isCheckInDue, isCheckedInToday } from '@/features/checkin';
@@ -87,17 +88,6 @@ export default function HomeScreen() {
   };
 
   const lastCheckInDateStr = formatLastCheckInDate(latestCheckIn?.checked_in_at);
-
-  const formatTimeSnippet = (timeStr?: string | null) => {
-    if (!timeStr) return '9:00 AM';
-    const parts = timeStr.split(':');
-    const rawH = parseInt(parts[0] || '9', 10);
-    const m = parts[1] || '00';
-    const p = rawH >= 12 ? 'PM' : 'AM';
-    let h12 = rawH % 12;
-    if (h12 === 0) h12 = 12;
-    return `${h12}:${m} ${p}`;
-  };
 
   const userGreeting = displayName ? `${displayName}, how are you today?` : 'How are you today?';
 
@@ -215,7 +205,7 @@ export default function HomeScreen() {
           ) : !checkedIn ? (
             <>
               <Text style={styles.captionTitle}>
-                Your check-in opens at {formatTimeSnippet(profile?.reminder_time)}.
+                Your check-in opens at {formatReminderTime(profile?.reminder_time)}.
               </Text>
               <Text style={styles.captionSub}>You can still check in early whenever you like.</Text>
             </>
@@ -244,7 +234,7 @@ export default function HomeScreen() {
           <View style={styles.rhythmCol}>
             <Text style={styles.rhythmColLabel}>Reminder</Text>
             <Text style={styles.rhythmColValue}>
-              {formatTimeSnippet(profile?.reminder_time)}
+              {formatReminderTime(profile?.reminder_time)}
             </Text>
           </View>
         </TouchableOpacity>

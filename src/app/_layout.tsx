@@ -6,21 +6,26 @@
  * Security Guide §4: add a session listener once, in the root layout, and
  * gate every tab/onboarding route behind a session check.
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Stack, router, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { TourGuideOverlay, TourGuideProvider } from '@wrack/react-native-tour-guide';
 import { colors } from '@/theme/tokens';
 import { AuthProvider, useAuth } from '@/features/auth/AuthContext';
 import { queryClient } from '@/lib/queryClient';
 import { useRegisterPushToken } from '@/features/notifications';
+import { shouldShowReminderGuide } from '@/features/settings/settings-guide.service';
 
 // Prevent native splash screen from hiding until auth hydration completes
 SplashScreen.preventAutoHideAsync().catch(() => {
   // Gracefully no-ops in environments where splash screen isn't available
 });
+
+// Keep the handoff from the native wordmark to the first app screen gentle.
+SplashScreen.setOptions({ duration: 250, fade: true });
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -71,11 +76,36 @@ function RootNavigator() {
   const { session, isLoading, onboardingStatus, hasRegistered, userRole } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const guidedUserId = useRef<string | null>(null);
 
   // Register push token whenever a session is active.
   // Gracefully no-ops in Expo Go (see notifications.service).
   useRegisterPushToken(session?.user?.id ?? '');
   useNotificationObserver(Boolean(session));
+
+  // The first completed member session starts with the one setting that makes
+  // the safety plan personal. Caregiver-only accounts have no check-in cadence.
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId || onboardingStatus !== 'complete' || userRole !== 'user' || guidedUserId.current === userId) {
+      return;
+    }
+
+    guidedUserId.current = userId;
+    let cancelled = false;
+
+    void shouldShowReminderGuide(userId)
+      .then(shouldShow => {
+        if (!cancelled && shouldShow) {
+          router.push({ pathname: '/settings/rhythm', params: { tour: '1', welcome: '1' } });
+        }
+      })
+      .catch(error => console.warn('[Guide] Failed to read reminder guide state:', error));
+
+    return () => {
+      cancelled = true;
+    };
+  }, [onboardingStatus, router, session?.user?.id, userRole]);
 
   useEffect(() => {
     if (isLoading || (session && onboardingStatus === null)) return;
@@ -84,7 +114,9 @@ function RootNavigator() {
       segments[0] === '(tabs)' ||
       segments[0] === 'message' ||
       segments[0] === '(onboarding)' ||
-      segments[0] === 'welfare-check';
+      segments[0] === 'welfare-check' ||
+      segments[0] === 'settings' ||
+      segments[0] === 'safety-plan';
     const inWelcomeRoute = !segments[0] || segments[0] === 'index';
     const inAuthRoute = segments[0] === '(auth)';
     const inOnboardingRoute = segments[0] === '(onboarding)';
@@ -127,6 +159,8 @@ function RootNavigator() {
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(onboarding)" />
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="settings/rhythm" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="safety-plan" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="welfare-check/[userId]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="message/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="message/new" options={{ animation: 'slide_from_right' }} />
@@ -137,10 +171,13 @@ function RootNavigator() {
 
 export default function RootLayout() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <RootNavigator />
-      </AuthProvider>
-    </QueryClientProvider>
+    <TourGuideProvider>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <RootNavigator />
+        </AuthProvider>
+      </QueryClientProvider>
+      <TourGuideOverlay />
+    </TourGuideProvider>
   );
 }

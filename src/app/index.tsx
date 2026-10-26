@@ -153,7 +153,7 @@ export default function WelcomeScreen() {
           style={styles.headerLogo}
           resizeMode="contain"
         />
-        <Text style={styles.headerTitle}>deadme</Text>
+        <Text style={styles.headerTitle}>PearTap</Text>
       </View>
 
       {/* ── Mascot + circles ────────────────────────────────────────────────── */}
