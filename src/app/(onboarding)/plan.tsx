@@ -8,51 +8,81 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { StepIndicator } from '../../components/ui/StepIndicator';
-import { Button } from '../../components/ui/Button';
-import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '../../theme/tokens';
+import Svg, { Path, Rect } from 'react-native-svg';
+import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 import { completeMemberOnboarding, useAuth } from '@/features/auth';
 
+// ── Pear Mark icon ────────────────────────────────────────────────────────────
+function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 25 25" fill="none">
+      <Path
+        d="M12.5 5.41598C7.95455 5.41598 6.81818 7.97042 5.68182 10.5249C4.54545 13.0793 0 14.7823 0 18.1882C0 22.4456 5.68182 25 12.5 25C19.3182 25 25 22.4456 25 18.1882C25 14.7823 20.4545 13.0793 19.3182 10.5249C18.1818 7.97042 17.0455 5.41598 12.5 5.41598ZM13.6364 3.71303C13.6364 0.307111 18.1818 -0.544368 22.7273 0.307111C21.5909 3.71303 18.1818 5.41598 13.6364 3.71303Z"
+        fill={color}
+      />
+    </Svg>
+  );
+}
 
+// ── Calendar icon ─────────────────────────────────────────────────────────────
+function CalendarIcon({ color = colors.brand[600] }: { color?: string }) {
+  return (
+    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+      <Rect x="3" y="4" width="18" height="18" rx="2" stroke={color} strokeWidth={1.6} fill="none" />
+      <Path d="M16 2v4M8 2v4M3 10h18" stroke={color} strokeWidth={1.6} strokeLinecap="round" fill="none" />
+    </Svg>
+  );
+}
+
+// ── Step bar ──────────────────────────────────────────────────────────────────
+function StepBar() {
+  return (
+    <View style={stepStyles.row}>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <View key={i} style={[stepStyles.pill, stepStyles.active]} />
+      ))}
+    </View>
+  );
+}
+const stepStyles = StyleSheet.create({
+  row: { flexDirection: 'row', gap: spacing[2] },
+  pill: { height: 4, borderRadius: radii.full, width: 32 },
+  active: { backgroundColor: colors.brand[600] },
+});
+
+// ── Plan definitions (keep id / name / price matching existing logic) ─────────
 const PLANS = [
   {
     id: 'free',
-    name: 'Free',
-    badge: null,
-    description: '1 caregiver · 1 message',
-    price: '$0',
+    label: 'Free trial',
+    duration: 'Two weeks',
+    durationSuffix: ' free',
+    price: null,
+    priceUnit: null,
   },
   {
     id: 'yearly',
-    name: 'Yearly',
-    badge: 'BEST VALUE',
-    description: '5 caregivers · unlimited messages',
-    price: '$24.99',
-  },
-  {
-    id: 'lifetime',
-    name: 'Lifetime',
-    badge: null,
-    description: 'Everything, forever',
-    price: '$59.99',
+    label: 'Monthly',
+    duration: '$4.99',
+    durationSuffix: null,
+    price: '$4.99',
+    priceUnit: '/ month',
   },
 ] as const;
 
 type PlanId = 'free' | 'yearly' | 'lifetime';
 
-const FEATURES = [
-  'Gentle check-in reminders',
-  'Caregiver escalation',
-  'Encrypted messages with secure delivery escrow',
-];
+const CTA_LABELS: Record<string, string> = {
+  free:     'Continue with free trial',
+  yearly:   'Continue with monthly',
+  lifetime: 'Continue',
+};
 
 export default function PlanScreen() {
-  const [selected, setSelected] = useState<PlanId>('yearly');
+  const [selected, setSelected] = useState<PlanId>('free');
   const [isCompleting, setIsCompleting] = useState(false);
   const [error, setError] = useState('');
   const { refreshOnboardingStatus } = useAuth();
-
-  const selectedPlan = PLANS.find(p => p.id === selected)!;
 
   const handleContinue = async () => {
     setError('');
@@ -73,212 +103,330 @@ export default function PlanScreen() {
     }
   };
 
+  const ctaLabel = CTA_LABELS[selected] ?? 'Continue';
 
   return (
-    <SafeAreaView style={styles.safe}>
-      {/* ── Header ────────────────────────────────────────────────────────── */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => router.back()}
-          accessibilityLabel="Go back"
-        >
-          <Text style={styles.backArrow}>←</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Choose your plan</Text>
-        <View style={{ width: 40 }} />
-      </View>
-
-      {/* ── Step indicator ────────────────────────────────────────────────── */}
-      <View style={styles.stepRow}>
-        <StepIndicator total={3} current={2} />
-      </View>
-
+    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView
-        style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* ── Title ─────────────────────────────────────────────────────────  */}
-        <Text style={styles.title}>Simple peace of mind</Text>
-        <Text style={styles.subtitle}>
-          Start free, or support Deadme with a one-time or yearly plan.
-        </Text>
+        {/* ── Logo row ─────────────────────────────────────────────────── */}
+        <View style={styles.logoRow}>
+          <PearMark size={22} color={colors.brand[600]} />
+          <Text style={styles.logoText}>pear tap</Text>
+        </View>
 
-        {/* ── Plan cards ────────────────────────────────────────────────────  */}
+        {/* ── Step header ──────────────────────────────────────────────── */}
+        <View style={styles.stepHeader}>
+          <View style={styles.stepMeta}>
+            <Text style={styles.stepLabel}>
+              <Text style={styles.stepNumber}>05 / 05</Text>
+              {'  ·  YOUR PLAN'}
+            </Text>
+            <Text style={styles.stepRight}>Sign up</Text>
+          </View>
+          <StepBar />
+        </View>
+
+        {/* ── Heading ──────────────────────────────────────────────────── */}
+        <View style={styles.headingBlock}>
+          <Text style={styles.headline}>
+            {'One last step.\nChoose your plan.'}
+          </Text>
+          <Text style={styles.subtitle}>
+            Start with a free trial or choose the monthly subscription.
+          </Text>
+        </View>
+
+        {/* ── Plan cards ───────────────────────────────────────────────── */}
         <View style={styles.plans}>
-          {PLANS.map(plan => {
+          {PLANS.map((plan) => {
             const isSelected = selected === plan.id;
             return (
               <TouchableOpacity
                 key={plan.id}
                 style={[styles.planCard, isSelected && styles.planCardSelected]}
-                onPress={() => setSelected(plan.id)}
+                onPress={() => setSelected(plan.id as PlanId)}
                 activeOpacity={0.85}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: isSelected }}
-                accessibilityLabel={`${plan.name} plan, ${plan.price}`}
+                accessibilityLabel={plan.label}
               >
-                {/* Radio + name row */}
-                <View style={styles.planLeft}>
-                  <View style={[styles.radio, isSelected && styles.radioSelected]}>
-                    {isSelected && <View style={styles.radioDot} />}
+                {/* Top row: icon + label + radio */}
+                <View style={styles.planTop}>
+                  <View style={styles.planLabelRow}>
+                    <CalendarIcon color={isSelected ? colors.brand[600] : colors.grey[400]} />
+                    <Text style={[styles.planLabel, isSelected && styles.planLabelSelected]}>
+                      {plan.label}
+                    </Text>
                   </View>
-                  <View style={styles.planInfo}>
-                    <View style={styles.planNameRow}>
-                      <Text style={styles.planName}>{plan.name}</Text>
-                      {plan.badge && (
-                        <View style={styles.badge}>
-                          <Text style={styles.badgeText}>{plan.badge}</Text>
-                        </View>
-                      )}
-                    </View>
-                    <Text style={styles.planDescription}>{plan.description}</Text>
+                  {/* Radio button */}
+                  <View style={[styles.radioOuter, isSelected && styles.radioOuterSelected]}>
+                    {isSelected && <View style={styles.radioInner} />}
                   </View>
                 </View>
 
-                {/* Price */}
-                <Text style={[styles.planPrice, isSelected && styles.planPriceSelected]}>
-                  {plan.price}
-                </Text>
+                {/* Duration / price row */}
+                <View style={styles.planPriceRow}>
+                  <Text style={[styles.planDuration, isSelected && styles.planDurationSelected]}>
+                    {plan.duration}
+                  </Text>
+                  {plan.durationSuffix && (
+                    <Text style={[styles.planDurationSuffix, isSelected && styles.planDurationSuffixSelected]}>
+                      {plan.durationSuffix}
+                    </Text>
+                  )}
+                  {plan.priceUnit && (
+                    <Text style={styles.planUnit}>{plan.priceUnit}</Text>
+                  )}
+                </View>
               </TouchableOpacity>
             );
           })}
         </View>
 
-        {/* ── Features ──────────────────────────────────────────────────────  */}
-        <View style={styles.features}>
-          {FEATURES.map(f => (
-            <View key={f} style={styles.featureRow}>
-              <Text style={styles.featureCheck}>✓</Text>
-              <Text style={styles.featureText}>{f}</Text>
-            </View>
-          ))}
-        </View>
+        {/* ── Error ────────────────────────────────────────────────────── */}
+        {error !== '' && (
+          <View style={styles.errorBanner}>
+            <Text style={styles.errorBannerText}>{error}</Text>
+          </View>
+        )}
 
-        {/* ── CTA ───────────────────────────────────────────────────────────  */}
-        <Button
-          label={`Continue with ${selectedPlan.name}`}
+        {/* ── Spacer ───────────────────────────────────────────────────── */}
+        <View style={styles.spacer} />
+
+        {/* ── CTA button ───────────────────────────────────────────────── */}
+        <TouchableOpacity
+          style={[styles.btn, isCompleting && styles.btnDisabled]}
+          activeOpacity={0.88}
           onPress={handleContinue}
-          loading={isCompleting}
           disabled={isCompleting}
-        />
-
-        {error !== '' && <Text style={styles.errorText}>{error}</Text>}
-
-        {/* ── Restore purchases ─────────────────────────────────────────────  */}
-        <TouchableOpacity style={styles.restore} accessibilityLabel="Restore purchases">
-          <Text style={styles.restoreText}>Restore purchases</Text>
+          accessibilityRole="button"
+          accessibilityLabel={ctaLabel}
+        >
+          <Text style={styles.btnText}>
+            {isCompleting ? 'Setting up…' : ctaLabel}
+          </Text>
+          {!isCompleting && <Text style={styles.btnArrow}>→</Text>}
         </TouchableOpacity>
+
+        {/* ── Footer ───────────────────────────────────────────────────── */}
+        <Text style={styles.footNote}>A little reassurance, your way.</Text>
+
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.sky.bg },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing[5],
-    paddingTop: spacing[3],
-    paddingBottom: spacing[2],
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: radii.full,
+  safe: {
+    flex: 1,
     backgroundColor: colors.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadows.subtle,
   },
-  backArrow: { fontSize: fontSizes.lg, color: colors.brand[900], marginTop: -1 },
-  headerTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.brand[900] },
-
-  stepRow: { alignItems: 'center', paddingBottom: spacing[4] },
-  scroll: { flex: 1 },
   scrollContent: {
+    flexGrow: 1,
     paddingHorizontal: spacing[6],
-    paddingBottom: spacing[10],
+    paddingTop: spacing[2],
+    paddingBottom: spacing[8],
     gap: spacing[5],
   },
 
-  title: {
-    fontSize: fontSizes['3xl'],
+  // Logo
+  logoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing[2],
+    paddingTop: spacing[2],
+  },
+  logoText: {
+    fontSize: fontSizes.xl,
+    fontWeight: fontWeights.semibold,
+    color: colors.brand[900],
+    letterSpacing: -0.2,
+  },
+
+  // Step header
+  stepHeader: {
+    gap: spacing[2],
+  },
+  stepMeta: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  stepLabel: {
+    fontSize: 11,
+    color: colors.grey[400],
+    letterSpacing: 0.4,
+  },
+  stepNumber: {
+    fontWeight: fontWeights.bold,
+    color: colors.brand[600],
+  },
+  stepRight: {
+    fontSize: fontSizes.sm,
+    color: colors.grey[400],
+  },
+
+  // Heading
+  headingBlock: {
+    gap: spacing[2],
+  },
+  headline: {
+    fontSize: 30,
     fontWeight: fontWeights.extrabold,
     color: colors.brand[900],
     letterSpacing: -0.6,
+    lineHeight: 38,
   },
   subtitle: {
-    fontSize: fontSizes.md,
+    fontSize: fontSizes.sm,
     color: colors.grey[500],
-    marginTop: -spacing[3],
-    textAlign: 'center',
-    lineHeight: fontSizes.md * 1.5,
+    lineHeight: fontSizes.sm * 1.6,
   },
 
-  // Plans
-  plans: { gap: spacing[3] },
+  // Plan cards
+  plans: {
+    gap: spacing[4],
+  },
   planCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     backgroundColor: colors.white,
     borderRadius: radii.xl,
     borderWidth: 1.5,
     borderColor: colors.grey[200],
-    padding: spacing[4],
+    padding: spacing[5],
+    gap: spacing[3],
   },
   planCardSelected: {
-    borderColor: colors.brand[600],
     backgroundColor: colors.brand[50],
+    borderColor: colors.brand[500],
+    borderWidth: 2,
   },
-  planLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing[3], flex: 1 },
-  radio: {
+
+  // Plan top row
+  planTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  planLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+  },
+  planLabel: {
+    fontSize: fontSizes.md,
+    fontWeight: fontWeights.semibold,
+    color: colors.grey[500],
+  },
+  planLabelSelected: {
+    color: colors.brand[700],
+  },
+
+  // Radio
+  radioOuter: {
     width: 22,
     height: 22,
-    borderRadius: radii.full,
+    borderRadius: 11,
     borderWidth: 2,
     borderColor: colors.grey[300],
     alignItems: 'center',
     justifyContent: 'center',
   },
-  radioSelected: { borderColor: colors.brand[600], backgroundColor: colors.brand[600] },
-  radioDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radii.full,
+  radioOuterSelected: {
+    borderColor: colors.brand[600],
+    backgroundColor: colors.brand[600],
+  },
+  radioInner: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
     backgroundColor: colors.white,
   },
-  planInfo: { flex: 1, gap: 2 },
-  planNameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
-  planName: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.brand[900] },
-  badge: {
-    backgroundColor: colors.sky.circle1,
-    borderRadius: radii.full,
-    paddingHorizontal: spacing[2],
-    paddingVertical: 2,
+
+  // Price / duration
+  planPriceRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: spacing[1],
   },
-  badgeText: { fontSize: 10, fontWeight: fontWeights.bold, color: colors.brand[700] },
-  planDescription: { fontSize: fontSizes.sm, color: colors.grey[500] },
-  planPrice: { fontSize: fontSizes.lg, fontWeight: fontWeights.bold, color: colors.grey[600] },
-  planPriceSelected: { color: colors.brand[800] },
-
-  // Features
-  features: { gap: spacing[3] },
-  featureRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[3] },
-  featureCheck: { fontSize: fontSizes.md, color: colors.success, fontWeight: fontWeights.bold },
-  featureText: { fontSize: fontSizes.md, color: colors.brand[800], fontWeight: fontWeights.medium },
-
-  errorText: {
+  planDuration: {
+    fontSize: 28,
+    fontWeight: fontWeights.extrabold,
+    color: colors.grey[400],
+    letterSpacing: -0.4,
+  },
+  planDurationSelected: {
+    color: colors.brand[900],
+  },
+  planDurationSuffix: {
+    fontSize: fontSizes.md,
+    color: colors.grey[400],
+    fontWeight: fontWeights.regular,
+  },
+  planDurationSuffixSelected: {
+    color: colors.grey[500],
+  },
+  planUnit: {
     fontSize: fontSizes.sm,
-    color: colors.surface.dangerText,
-    textAlign: 'center',
+    color: colors.grey[400],
+    marginLeft: spacing[1],
   },
 
-  // Restore
-  restore: { alignItems: 'center' },
-  restoreText: { fontSize: fontSizes.sm, color: colors.brand[600], fontWeight: fontWeights.medium },
+  // Error
+  errorBanner: {
+    backgroundColor: '#FEF2F2',
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingHorizontal: spacing[4],
+    paddingVertical: spacing[3],
+  },
+  errorBannerText: {
+    fontSize: fontSizes.sm,
+    color: colors.danger,
+    fontWeight: fontWeights.medium,
+  },
+
+  // Spacer
+  spacer: { flex: 1, minHeight: spacing[8] },
+
+  // Button
+  btn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing[3],
+    backgroundColor: colors.brand[600],
+    borderRadius: radii.full,
+    paddingVertical: 18,
+    width: '100%',
+    shadowColor: colors.brand[800],
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 14,
+    elevation: 6,
+  },
+  btnDisabled: {
+    opacity: 0.5,
+  },
+  btnText: {
+    fontSize: fontSizes.md,
+    fontWeight: fontWeights.bold,
+    color: colors.white,
+    letterSpacing: 0.2,
+  },
+  btnArrow: {
+    fontSize: fontSizes.lg,
+    color: colors.white,
+  },
+
+  // Footer
+  footNote: {
+    textAlign: 'center',
+    fontSize: fontSizes.xs,
+    color: colors.grey[400],
+  },
 });

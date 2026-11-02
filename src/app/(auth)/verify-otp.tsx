@@ -23,15 +23,14 @@ import {
   Platform,
   KeyboardAvoidingView,
   ActivityIndicator,
-  Image,
   ScrollView,
   NativeSyntheticEvent,
   TextInputKeyPressEventData,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { StepIndicator } from '../../components/ui/StepIndicator';
-import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '../../theme/tokens';
+import Svg, { Path } from 'react-native-svg';
+import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 import {
   requestPasswordReset,
   resendOtp,
@@ -42,6 +41,104 @@ import {
 
 const OTP_LENGTH = 6;
 const RESEND_COOLDOWN_SECONDS = 60;
+
+// ── Pear Mark icon ────────────────────────────────────────────────────────────
+function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 25 25" fill="none">
+      <Path
+        d="M12.5 5.41598C7.95455 5.41598 6.81818 7.97042 5.68182 10.5249C4.54545 13.0793 0 14.7823 0 18.1882C0 22.4456 5.68182 25 12.5 25C19.3182 25 25 22.4456 25 18.1882C25 14.7823 20.4545 13.0793 19.3182 10.5249C18.1818 7.97042 17.0455 5.41598 12.5 5.41598ZM13.6364 3.71303C13.6364 0.307111 18.1818 -0.544368 22.7273 0.307111C21.5909 3.71303 18.1818 5.41598 13.6364 3.71303Z"
+        fill={color}
+      />
+    </Svg>
+  );
+}
+
+// ── Email illustration card ───────────────────────────────────────────────────
+function EmailIllustration() {
+  return (
+    <View style={illustrationStyles.card}>
+      {/* Outer pale ring */}
+      <View style={illustrationStyles.ringOuter}>
+        {/* Inner ring */}
+        <View style={illustrationStyles.ringInner}>
+          {/* Envelope icon */}
+          <Svg width={36} height={36} viewBox="0 0 24 24" fill="none">
+            <Path
+              d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"
+              stroke={colors.brand[600]}
+              strokeWidth={1.5}
+              fill="none"
+            />
+            <Path
+              d="M22 6L12 13 2 6"
+              stroke={colors.brand[600]}
+              strokeWidth={1.5}
+              strokeLinecap="round"
+              fill="none"
+            />
+          </Svg>
+        </View>
+      </View>
+    </View>
+  );
+}
+const illustrationStyles = StyleSheet.create({
+  card: {
+    width: '100%',
+    height: 180,
+    backgroundColor: colors.brand[50],
+    borderRadius: radii['2xl'],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ringOuter: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: colors.brand[100],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ringInner: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
+
+// ── Step bar ──────────────────────────────────────────────────────────────────
+function StepBar({ isPasswordRecovery }: { isPasswordRecovery: boolean }) {
+  const total = isPasswordRecovery ? 2 : 5;
+  return (
+    <View style={stepStyles.row}>
+      {Array.from({ length: total }).map((_, i) => (
+        <View
+          key={i}
+          style={[stepStyles.pill, i <= 1 ? stepStyles.active : stepStyles.inactive]}
+        />
+      ))}
+    </View>
+  );
+}
+const stepStyles = StyleSheet.create({
+  row: { flexDirection: 'row', gap: spacing[2] },
+  pill: { height: 4, borderRadius: radii.full },
+  active:   { width: 32, backgroundColor: colors.brand[600] },
+  inactive: { width: 20, backgroundColor: colors.brand[200] },
+});
+
+// ── Mask email helper ─────────────────────────────────────────────────────────
+function maskEmail(email?: string): string {
+  if (!email) return 'your email';
+  const [local, domain] = email.split('@');
+  if (!domain) return email;
+  const visible = local.slice(0, 2);
+  return `${visible}***@${domain}`;
+}
 
 export default function VerifyOtpScreen() {
   const { email, userId, context } = useLocalSearchParams<{
@@ -250,124 +347,111 @@ export default function VerifyOtpScreen() {
   };
 
   const formattedCooldown = `00:${secondsLeft < 10 ? '0' : ''}${secondsLeft}`;
+  const isCodeFull = digits.every((d) => d !== '');
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.kav}
       >
-        {/* ── Header ──────────────────────────────────────────────────────── */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={() => router.back()}
-            accessibilityLabel="Go back"
-          >
-            <Text style={styles.backArrow}>←</Text>
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>{isPasswordRecovery ? 'Reset password' : 'Verify code'}</Text>
-          <View style={{ width: 40 }} />
-        </View>
-
-        {/* ── Step indicator ──────────────────────────────────────────────── */}
-        <View style={styles.stepRow}>
-          <StepIndicator total={isPasswordRecovery ? 2 : 3} current={1} />
-        </View>
-
         <ScrollView
-          style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* ── Mascot ────────────────────────────────────────────────────── */}
-          <Image
-            source={require('../../../assets/logo1.png')}
-            style={styles.mascot}
-            resizeMode="contain"
-          />
+          {/* ── Logo row ─────────────────────────────────────────────────── */}
+          <View style={styles.logoRow}>
+            <PearMark size={22} color={colors.brand[600]} />
+            <Text style={styles.logoText}>pear tap</Text>
+          </View>
 
-          {/* ── Title & Subtitle ──────────────────────────────────────────── */}
-          <Text style={styles.title}>{isPasswordRecovery ? 'Reset your password' : 'Check your inbox'}</Text>
-          <Text style={styles.subtitle}>
-            We&apos;ve sent a 6-digit {isPasswordRecovery ? 'reset' : 'verification'} code to
-          </Text>
-          <Text style={styles.emailHighlight}>{email || 'your email'}</Text>
-
-          {/* ── 6 Digit Input Boxes ───────────────────────────────────────── */}
-          <Animated.View
-            style={[
-              styles.otpContainer,
-              { transform: [{ translateX: shakeAnim }] },
-            ]}
-          >
-            {digits.map((digit, i) => (
-              <TextInput
-                key={i}
-                ref={(ref) => {
-                  inputRefs.current[i] = ref;
-                }}
-                style={[
-                  styles.box,
-                  focusedIndex === i && styles.boxFocused,
-                  digit !== '' && styles.boxFilled,
-                  error !== '' && styles.boxError,
-                ]}
-                value={digit}
-                onChangeText={(text) => handleChangeText(text, i)}
-                onKeyPress={(e) => handleKeyPress(e, i)}
-                onFocus={() => setFocusedIndex(i)}
-                onBlur={() => setFocusedIndex(-1)}
-                keyboardType="number-pad"
-                maxLength={OTP_LENGTH}
-                selectTextOnFocus
-                editable={!isVerifying}
-                textContentType={i === 0 ? 'oneTimeCode' : 'none'}
-                autoComplete={i === 0 ? 'sms-otp' : 'off'}
-                textAlign="center"
-                accessibilityLabel={`Digit ${i + 1} of 6`}
-              />
-            ))}
-          </Animated.View>
-
-          {/* ── Loading Spinner ───────────────────────────────────────────── */}
-          {isVerifying && (
-            <View style={styles.spinnerRow}>
-              <ActivityIndicator size="small" color={colors.brand[700]} />
-              <Text style={styles.spinnerText}>Verifying code...</Text>
+          {/* ── Step header ──────────────────────────────────────────────── */}
+          <View style={styles.stepHeader}>
+            <View style={styles.stepMeta}>
+              <Text style={styles.stepLabel}>
+                <Text style={styles.stepNumber}>02 / 05</Text>
+                {'  ·  VERIFY EMAIL'}
+              </Text>
+              <Text style={styles.stepRight}>Sign up</Text>
             </View>
-          )}
+            <StepBar isPasswordRecovery={isPasswordRecovery} />
+          </View>
 
-          {/* ── Error Banner ──────────────────────────────────────────────── */}
-          {error !== '' && (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorBannerText}>{error}</Text>
-            </View>
-          )}
+          {/* ── Email illustration ───────────────────────────────────────── */}
+          <EmailIllustration />
 
-          {/* ── Info Banner (Resent success) ──────────────────────────────── */}
-          {infoMessage !== '' && (
-            <View style={styles.infoBanner}>
-              <Text style={styles.infoBannerText}>{infoMessage}</Text>
-            </View>
-          )}
+          {/* ── Heading ──────────────────────────────────────────────────── */}
+          <View style={styles.headingBlock}>
+            <Text style={styles.headline}>
+              {isPasswordRecovery ? 'Reset your password.' : 'Check your inbox.'}
+            </Text>
+            <Text style={styles.subtitle}>
+              We sent a 6-digit code to{'\n'}
+              <Text style={styles.emailBold}>{maskEmail(email)}</Text>
+            </Text>
 
-          {/* ── Resend Section ────────────────────────────────────────────── */}
-          <View style={styles.resendSection}>
+            {/* Change email / go back */}
+            <TouchableOpacity
+              onPress={() => router.back()}
+              accessibilityLabel="Go back to change email"
+              style={styles.changeEmailBtn}
+            >
+              <Text style={styles.changeEmailText}>Change email</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* ── OTP boxes ────────────────────────────────────────────────── */}
+          <View style={styles.otpSection}>
+            <Text style={styles.otpLabel}>Verification code</Text>
+            <Animated.View
+              style={[styles.otpRow, { transform: [{ translateX: shakeAnim }] }]}
+            >
+              {digits.map((digit, i) => (
+                <TextInput
+                  key={i}
+                  ref={(ref) => {
+                    inputRefs.current[i] = ref;
+                  }}
+                  style={[
+                    styles.box,
+                    focusedIndex === i && styles.boxFocused,
+                    digit !== '' && styles.boxFilled,
+                    error !== '' && styles.boxError,
+                  ]}
+                  value={digit}
+                  onChangeText={(text) => handleChangeText(text, i)}
+                  onKeyPress={(e) => handleKeyPress(e, i)}
+                  onFocus={() => setFocusedIndex(i)}
+                  onBlur={() => setFocusedIndex(-1)}
+                  keyboardType="number-pad"
+                  maxLength={OTP_LENGTH}
+                  selectTextOnFocus
+                  editable={!isVerifying}
+                  textContentType={i === 0 ? 'oneTimeCode' : 'none'}
+                  autoComplete={i === 0 ? 'sms-otp' : 'off'}
+                  textAlign="center"
+                  accessibilityLabel={`Digit ${i + 1} of 6`}
+                />
+              ))}
+            </Animated.View>
+          </View>
+
+          {/* ── Resend row ───────────────────────────────────────────────── */}
+          <View style={styles.resendRow}>
+            <Text style={styles.resendPrompt}>Didn&apos;t get an email?{' '}</Text>
             {secondsLeft > 0 ? (
               <Text style={styles.cooldownText}>
-                Resend code in <Text style={styles.cooldownTimer}>{formattedCooldown}</Text>
+                Resend in <Text style={styles.cooldownTimer}>{formattedCooldown}</Text>
               </Text>
             ) : (
               <TouchableOpacity
                 onPress={handleResend}
                 disabled={isResending}
                 accessibilityLabel="Resend verification code"
-                style={styles.resendBtn}
               >
                 {isResending ? (
-                  <ActivityIndicator size="small" color={colors.brand[700]} />
+                  <ActivityIndicator size="small" color={colors.brand[600]} />
                 ) : (
                   <Text style={styles.resendLink}>Resend code</Text>
                 )}
@@ -375,13 +459,51 @@ export default function VerifyOtpScreen() {
             )}
           </View>
 
-          {/* ── Wrong email? Go back ──────────────────────────────────────── */}
-          <View style={styles.wrongEmailRow}>
-            <Text style={styles.wrongEmailText}>Wrong email address?</Text>
-            <TouchableOpacity onPress={() => router.back()} accessibilityLabel="Go back to change email">
-              <Text style={styles.wrongEmailLink}> Go back</Text>
-            </TouchableOpacity>
-          </View>
+          {/* ── Error banner ─────────────────────────────────────────────── */}
+          {error !== '' && (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorBannerText}>{error}</Text>
+            </View>
+          )}
+
+          {/* ── Info banner ──────────────────────────────────────────────── */}
+          {infoMessage !== '' && (
+            <View style={styles.infoBanner}>
+              <Text style={styles.infoBannerText}>{infoMessage}</Text>
+            </View>
+          )}
+
+          {/* ── Spacer ───────────────────────────────────────────────────── */}
+          <View style={styles.spacer} />
+
+          {/* ── Verifying spinner inline ──────────────────────────────────── */}
+          {isVerifying && (
+            <View style={styles.spinnerRow}>
+              <ActivityIndicator size="small" color={colors.brand[600]} />
+              <Text style={styles.spinnerText}>Verifying code…</Text>
+            </View>
+          )}
+
+          {/* ── Verify button ────────────────────────────────────────────── */}
+          <TouchableOpacity
+            style={[styles.btn, (!isCodeFull || isVerifying) && styles.btnDisabled]}
+            activeOpacity={0.88}
+            onPress={() => handleVerify()}
+            disabled={!isCodeFull || isVerifying}
+            accessibilityRole="button"
+            accessibilityLabel="Verify and continue"
+          >
+            <Text style={styles.btnText}>Verify &amp; continue</Text>
+            {!isVerifying && <Text style={styles.btnArrow}>→</Text>}
+          </TouchableOpacity>
+
+          {/* ── Footer hint ──────────────────────────────────────────────── */}
+          <Text style={styles.footNote}>
+            {isPasswordRecovery
+              ? "Next, you'll set a new password."
+              : "Next, choose how you'll use pear tap."}
+          </Text>
+
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -391,174 +513,128 @@ export default function VerifyOtpScreen() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: colors.sky.bg,
+    backgroundColor: colors.white,
   },
-  kav: {
-    flex: 1,
+  kav: { flex: 1 },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: spacing[6],
+    paddingTop: spacing[2],
+    paddingBottom: spacing[8],
+    gap: spacing[5],
   },
 
-  // Header
-  header: {
+  // Logo
+  logoRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing[5],
-    paddingTop: spacing[3],
-    paddingBottom: spacing[2],
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: radii.full,
-    backgroundColor: colors.white,
-    alignItems: 'center',
     justifyContent: 'center',
-    ...shadows.sm,
+    gap: spacing[2],
+    paddingTop: spacing[2],
   },
-  backArrow: {
-    fontSize: fontSizes.lg,
+  logoText: {
+    fontSize: fontSizes.xl,
+    fontWeight: fontWeights.semibold,
     color: colors.brand[900],
-    fontWeight: fontWeights.bold,
-    marginTop: -2,
+    letterSpacing: -0.2,
   },
-  headerTitle: {
-    fontSize: fontSizes.md,
+
+  // Step header
+  stepHeader: {
+    gap: spacing[2],
+  },
+  stepMeta: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  stepLabel: {
+    fontSize: 11,
+    color: colors.grey[400],
+    letterSpacing: 0.4,
+  },
+  stepNumber: {
+    fontWeight: fontWeights.bold,
+    color: colors.brand[600],
+  },
+  stepRight: {
+    fontSize: fontSizes.sm,
+    color: colors.grey[400],
+  },
+
+  // Heading
+  headingBlock: {
+    gap: spacing[2],
+  },
+  headline: {
+    fontSize: 30,
+    fontWeight: fontWeights.extrabold,
+    color: colors.brand[900],
+    letterSpacing: -0.6,
+    lineHeight: 36,
+  },
+  subtitle: {
+    fontSize: fontSizes.sm,
+    color: colors.grey[500],
+    lineHeight: fontSizes.sm * 1.6,
+  },
+  emailBold: {
+    fontWeight: fontWeights.bold,
+    color: colors.brand[900],
+  },
+  changeEmailBtn: {
+    alignSelf: 'flex-start',
+    marginTop: spacing[1],
+  },
+  changeEmailText: {
+    fontSize: fontSizes.sm,
+    fontWeight: fontWeights.medium,
+    color: colors.brand[600],
+  },
+
+  // OTP
+  otpSection: {
+    gap: spacing[3],
+  },
+  otpLabel: {
+    fontSize: fontSizes.sm,
     fontWeight: fontWeights.semibold,
     color: colors.brand[900],
   },
-
-  // Step indicator
-  stepRow: {
-    alignItems: 'center',
-    paddingVertical: spacing[3],
-  },
-
-  // Scroll
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: spacing[6],
-    paddingBottom: spacing[10],
-    alignItems: 'center',
-  },
-
-  // Mascot
-  mascot: {
-    width: 90,
-    height: 90,
-    marginTop: spacing[3],
-    marginBottom: spacing[4],
-  },
-
-  // Title & Subtitle
-  title: {
-    fontSize: fontSizes['2xl'],
-    fontWeight: fontWeights.extrabold,
-    color: colors.brand[900],
-    textAlign: 'center',
-    letterSpacing: -0.4,
-    marginBottom: spacing[2],
-  },
-  subtitle: {
-    fontSize: fontSizes.md,
-    color: colors.grey[500],
-    textAlign: 'center',
-  },
-  emailHighlight: {
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.bold,
-    color: colors.brand[800],
-    textAlign: 'center',
-    marginBottom: spacing[8],
-  },
-
-  // OTP boxes
-  otpContainer: {
+  otpRow: {
     flexDirection: 'row',
-    justifyContent: 'center',
     gap: spacing[2],
-    marginBottom: spacing[6],
   },
   box: {
-    width: 46,
-    height: 56,
-    borderRadius: radii.md,
+    flex: 1,
+    height: 60,
+    borderRadius: radii.lg,
     backgroundColor: colors.white,
     borderWidth: 1.5,
-    borderColor: colors.brand[200],
+    borderColor: colors.grey[200],
     fontSize: fontSizes['2xl'],
     fontWeight: fontWeights.bold,
     color: colors.brand[900],
-    ...shadows.sm,
   },
   boxFocused: {
-    borderColor: colors.brand[700],
+    borderColor: colors.brand[600],
     borderWidth: 2,
-    backgroundColor: colors.white,
   },
   boxFilled: {
-    borderColor: colors.brand[500],
-    backgroundColor: colors.white,
+    borderColor: colors.brand[400],
   },
   boxError: {
     borderColor: colors.danger,
   },
 
-  // Loading spinner
-  spinnerRow: {
+  // Resend row
+  resendRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing[2],
-    marginBottom: spacing[4],
   },
-  spinnerText: {
+  resendPrompt: {
     fontSize: fontSizes.sm,
-    color: colors.brand[700],
-    fontWeight: fontWeights.medium,
-  },
-
-  // Banners
-  errorBanner: {
-    backgroundColor: colors.surface.danger,
-    borderWidth: 1,
-    borderColor: colors.surface.dangerBorder,
-    borderRadius: radii.md,
-    paddingVertical: spacing[3],
-    paddingHorizontal: spacing[4],
-    marginBottom: spacing[4],
-    width: '100%',
-  },
-  errorBannerText: {
-    fontSize: fontSizes.sm,
-    color: colors.danger,
-    textAlign: 'center',
-    fontWeight: fontWeights.medium,
-  },
-  infoBanner: {
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[200],
-    borderRadius: radii.md,
-    paddingVertical: spacing[3],
-    paddingHorizontal: spacing[4],
-    marginBottom: spacing[4],
-    width: '100%',
-  },
-  infoBannerText: {
-    fontSize: fontSizes.sm,
-    color: colors.brand[800],
-    textAlign: 'center',
-    fontWeight: fontWeights.medium,
-  },
-
-  // Resend
-  resendSection: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing[4],
-    marginBottom: spacing[6],
-    minHeight: 32,
+    color: colors.grey[500],
   },
   cooldownText: {
     fontSize: fontSizes.sm,
@@ -566,31 +642,95 @@ const styles = StyleSheet.create({
   },
   cooldownTimer: {
     fontWeight: fontWeights.bold,
-    color: colors.brand[700],
-  },
-  resendBtn: {
-    paddingVertical: spacing[1],
-    paddingHorizontal: spacing[3],
+    color: colors.brand[600],
   },
   resendLink: {
     fontSize: fontSizes.sm,
     fontWeight: fontWeights.bold,
-    color: colors.brand[700],
+    color: colors.brand[600],
   },
 
-  // Wrong email
-  wrongEmailRow: {
+  // Banners
+  errorBanner: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: radii.lg,
+    paddingVertical: spacing[3],
+    paddingHorizontal: spacing[4],
+  },
+  errorBannerText: {
+    fontSize: fontSizes.sm,
+    color: colors.danger,
+    fontWeight: fontWeights.medium,
+  },
+  infoBanner: {
+    backgroundColor: colors.brand[50],
+    borderWidth: 1,
+    borderColor: colors.brand[200],
+    borderRadius: radii.lg,
+    paddingVertical: spacing[3],
+    paddingHorizontal: spacing[4],
+  },
+  infoBannerText: {
+    fontSize: fontSizes.sm,
+    color: colors.brand[800],
+    fontWeight: fontWeights.medium,
+  },
+
+  // Spinner
+  spinnerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: spacing[2],
+    justifyContent: 'center',
+    gap: spacing[2],
   },
-  wrongEmailText: {
+  spinnerText: {
     fontSize: fontSizes.sm,
-    color: colors.grey[500],
+    color: colors.brand[600],
+    fontWeight: fontWeights.medium,
   },
-  wrongEmailLink: {
-    fontSize: fontSizes.sm,
+
+  // Spacer
+  spacer: {
+    flex: 1,
+    minHeight: spacing[4],
+  },
+
+  // Button
+  btn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing[3],
+    backgroundColor: colors.brand[600],
+    borderRadius: radii.full,
+    paddingVertical: 18,
+    width: '100%',
+    shadowColor: colors.brand[800],
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 14,
+    elevation: 6,
+  },
+  btnDisabled: {
+    opacity: 0.5,
+  },
+  btnText: {
+    fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
-    color: colors.brand[700],
+    color: colors.white,
+    letterSpacing: 0.2,
+  },
+  btnArrow: {
+    fontSize: fontSizes.lg,
+    color: colors.white,
+  },
+
+  // Footer
+  footNote: {
+    textAlign: 'center',
+    fontSize: fontSizes.xs,
+    color: colors.grey[400],
   },
 });
