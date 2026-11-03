@@ -131,7 +131,13 @@ export default function ContactsScreen() {
 
                   {/* Info */}
                   <View style={styles.memberInfo}>
-                    <Text style={styles.memberName}>{caregiver.name}</Text>
+                    <Text
+                      style={styles.memberName}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
+                      {caregiver.name}
+                    </Text>
                     <Text style={styles.memberRelation}>
                       {caregiver.relationship ?? 'Caregiver'}
                     </Text>
@@ -336,7 +342,7 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.xl,
     fontWeight: fontWeights.bold,
   },
-  memberInfo: { flex: 1, gap: 4 },
+  memberInfo: { flex: 1, minWidth: 0, gap: 4 },
   memberName: {
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
