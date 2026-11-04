@@ -19,7 +19,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
-import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
+import { BackButton } from '@/components/common';
+import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 import { useAcceptCaregiverInvite } from '@/features/contacts';
 import { useAuth } from '@/features/auth/AuthContext';
 
@@ -70,15 +71,9 @@ export default function CaregiverJoinScreen() {
       >
         {/* ── Header ────────────────────────────────────────────────────────── */}
         <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={() => router.back()}
-            accessibilityLabel="Go back"
-          >
-            <Ionicons name="arrow-back" size={20} color={colors.brand[900]} />
-          </TouchableOpacity>
+          <BackButton onPress={() => router.back()} />
           <Text style={styles.headerTitle}>Join as Caregiver</Text>
-          <View style={{ width: 40 }} />
+          <View style={{ width: 72 }} />
         </View>
 
         <ScrollView
@@ -186,13 +181,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[5],
     paddingTop: spacing[3],
     paddingBottom: spacing[2],
-  },
-  backBtn: {
-    width: 40, height: 40,
-    borderRadius: radii.full,
-    backgroundColor: colors.white,
-    alignItems: 'center', justifyContent: 'center',
-    ...shadows.subtle,
   },
   headerTitle: {
     fontSize: fontSizes.md,

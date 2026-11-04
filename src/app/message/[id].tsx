@@ -30,6 +30,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { useMessage, useActivateMessage, useDeleteMessage } from '@/features/messages';
 import { avatarInitial, formatRelativeDate } from '@/utils';
 import { Button } from '@/components/ui/Button';
+import { BackButton } from '@/components/common';
 
 // ── Status configurations ─────────────────────────────────────────────────────
 
@@ -177,16 +178,9 @@ export default function MessageDetailScreen() {
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={() => router.back()}
-            accessibilityLabel="Go back"
-            accessibilityRole="button"
-          >
-            <Ionicons name="arrow-back" size={20} color={colors.brand[900]} />
-          </TouchableOpacity>
+          <BackButton onPress={() => router.back()} />
           <Text style={styles.headerTitle}>Message</Text>
-          <View style={{ width: 40 }} />
+          <View style={{ width: 72 }} />
         </View>
 
         <View style={styles.centerContainer}>
@@ -219,14 +213,7 @@ export default function MessageDetailScreen() {
     <SafeAreaView style={styles.safe}>
       {/* ── Header ────────────────────────────────────────────────────────── */}
       <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => router.back()}
-          accessibilityLabel="Go back"
-          accessibilityRole="button"
-        >
-          <Ionicons name="arrow-back" size={20} color={colors.brand[900]} />
-        </TouchableOpacity>
+        <BackButton onPress={() => router.back()} />
 
         <Text style={styles.headerTitle}>Secret Message</Text>
 
@@ -387,15 +374,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[5],
     paddingTop: spacing[3],
     paddingBottom: spacing[3],
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: radii.full,
-    backgroundColor: colors.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadows.subtle,
   },
   headerTitle: {
     fontSize: fontSizes.lg,

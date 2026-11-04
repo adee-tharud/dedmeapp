@@ -5,7 +5,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -13,8 +12,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { StepIndicator } from '@/components/ui/StepIndicator';
+import { BackButton } from '@/components/common';
 import { completePasswordReset, passwordResetSchema } from '@/features/auth';
-import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
+import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 
 export default function ResetPasswordScreen() {
   const { email } = useLocalSearchParams<{ email?: string }>();
@@ -52,9 +52,7 @@ export default function ResetPasswordScreen() {
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.kav}>
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backButton} onPress={() => router.back()} accessibilityLabel="Go back">
-            <Text style={styles.backArrow}>←</Text>
-          </TouchableOpacity>
+          <BackButton onPress={() => router.back()} />
           <Text style={styles.headerTitle}>New password</Text>
           <View style={styles.headerSpacer} />
         </View>
@@ -113,13 +111,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: spacing[5], paddingTop: spacing[3], paddingBottom: spacing[2],
   },
-  backButton: {
-    width: 40, height: 40, borderRadius: radii.full, backgroundColor: colors.white,
-    alignItems: 'center', justifyContent: 'center', ...shadows.sm,
-  },
-  backArrow: { fontSize: fontSizes.lg, color: colors.brand[900], fontWeight: fontWeights.bold, marginTop: -2 },
   headerTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.brand[900] },
-  headerSpacer: { width: 40 },
+  headerSpacer: { width: 72 },
   stepRow: { alignItems: 'center', paddingVertical: spacing[3] },
   content: { paddingHorizontal: spacing[6], paddingTop: spacing[8], paddingBottom: spacing[10], gap: spacing[6] },
   title: { fontSize: fontSizes['2xl'], fontWeight: fontWeights.extrabold, color: colors.brand[900], letterSpacing: -0.4 },

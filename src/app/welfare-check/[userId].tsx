@@ -30,6 +30,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { useAuth } from '@/features/auth/AuthContext';
+import { BackButton } from '@/components/common';
 import {
   usePendingWelfareCheck,
   useSubmitWelfareCheck,
@@ -173,12 +174,10 @@ export default function WelfareCheckScreen() {
             {'\n\n'}
             The system has sent them a direct reminder. If they do not check in after their grace period, you will receive an alert to check on them.
           </Text>
-          <TouchableOpacity
-            style={styles.backBtn}
+          <BackButton
+            style={styles.centerBackButton}
             onPress={() => router.replace('/(tabs)/alerts')}
-          >
-            <Text style={styles.backBtnText}>Go back</Text>
-          </TouchableOpacity>
+          />
         </View>
       </SafeAreaView>
     );
@@ -353,6 +352,7 @@ const styles = StyleSheet.create({
     fontWeight: fontWeights.semibold,
     color: colors.white,
   },
+  centerBackButton: { alignSelf: 'center', marginTop: spacing[2] },
 
   // Icon
   iconWrap: {

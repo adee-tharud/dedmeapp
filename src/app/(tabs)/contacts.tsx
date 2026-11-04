@@ -16,6 +16,8 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { useCaregivers, useResendCaregiverInvite } from '@/features/contacts';
 import { avatarInitial } from '@/utils';
 
+const RESEND_COOLDOWN_MS = 60 * 1000;
+
 // ── Link status config ───────────────────────────────────────────────────────
 // We now have THREE distinct states for a caregiver row:
 //   1. accepted + caregiver_user_id set  → they have the app and are linked
@@ -29,7 +31,33 @@ function getLinkStatus(caregiver: { status: string; caregiver_user_id: string | 
   if (caregiver.status === 'accepted') {
     return { bg: colors.surface.success, text: colors.surface.successDark, label: 'CONNECTED', icon: 'checkmark-circle-outline' as const };
   }
-  return { bg: colors.surface.warningSubtle, text: colors.surface.warningDark, label: 'EMAIL ONLY · PENDING', icon: 'mail-outline' as const };
+  return { bg: colors.surface.warningSubtle, text: colors.surface.warningDark, label: 'PENDING', icon: 'mail-outline' as const };
+}
+
+function formatInviteDate(value: string | null): string | null {
+  if (!value || Number.isNaN(Date.parse(value))) return null;
+
+  return new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function getInviteTiming(lastSentAt: string | null, expiresAt: string | null): string | null {
+  const sentDate = formatInviteDate(lastSentAt);
+  const expiryDate = formatInviteDate(expiresAt);
+  const details = [
+    sentDate && `Sent ${sentDate}`,
+    expiryDate && `Expires ${expiryDate}`,
+  ].filter(Boolean);
+
+  return details.length > 0 ? details.join(' · ') : null;
+}
+
+function getResendCooldownSeconds(lastSentAt: string | null, currentTime: number): number {
+  if (!lastSentAt) return 0;
+
+  const sentAt = Date.parse(lastSentAt);
+  if (Number.isNaN(sentAt)) return 0;
+
+  return Math.max(0, Math.ceil((sentAt + RESEND_COOLDOWN_MS - currentTime) / 1000));
 }
 
 // ── Caregiver avatar palette ──────────────────────────────────────────────────
@@ -49,10 +77,22 @@ function avatarColors(index: number): { bg: string; text: string } {
 export default function ContactsScreen() {
   const { user } = useAuth();
   const userId = user?.id ?? '';
+  const [currentTime, setCurrentTime] = React.useState(() => Date.now());
 
   // ✅ Real data from Supabase via hook layer
   const { data: caregivers, isLoading, isError, refetch } = useCaregivers(userId);
   const resendMutation = useResendCaregiverInvite(userId);
+  const hasActiveResendCooldown = caregivers?.some(
+    (caregiver) => caregiver.status === 'pending'
+      && getResendCooldownSeconds(caregiver.last_invite_sent_at, currentTime) > 0,
+  ) ?? false;
+
+  React.useEffect(() => {
+    if (!hasActiveResendCooldown) return;
+
+    const interval = setInterval(() => setCurrentTime(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [hasActiveResendCooldown]);
 
   const handleCircleInfo = () => {
     Alert.alert(
@@ -116,6 +156,16 @@ export default function ContactsScreen() {
               const ls = getLinkStatus(caregiver);
               const av = avatarColors(i);
               const isPending = caregiver.status === 'pending';
+              const inviteTiming = getInviteTiming(
+                caregiver.last_invite_sent_at,
+                caregiver.invite_expires_at,
+              );
+              const resendCooldownSeconds = getResendCooldownSeconds(
+                caregiver.last_invite_sent_at,
+                currentTime,
+              );
+              const isResending = resendMutation.isPending && resendMutation.variables === caregiver.id;
+              const isCoolingDown = resendCooldownSeconds > 0;
               const acceptedDate = caregiver.accepted_at
                 ? new Date(caregiver.accepted_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                 : null;
@@ -141,6 +191,11 @@ export default function ContactsScreen() {
                     <Text style={styles.memberRelation}>
                       {caregiver.relationship ?? 'Caregiver'}
                     </Text>
+                    {isPending && inviteTiming && (
+                      <Text style={styles.inviteTiming} numberOfLines={1}>
+                        {inviteTiming}
+                      </Text>
+                    )}
                     {/* Show linkage date if they have accepted */}
                     {acceptedDate && (
                       <Text style={styles.linkedDate}>Linked {acceptedDate}</Text>
@@ -150,18 +205,21 @@ export default function ContactsScreen() {
                       <TouchableOpacity
                         style={[
                           styles.resendBtn,
-                          resendMutation.isPending && resendMutation.variables === caregiver.id && { opacity: 0.6 },
+                          (isResending || isCoolingDown) && styles.resendBtnDisabled,
                         ]}
                         activeOpacity={0.75}
                         accessibilityRole="button"
-                        accessibilityLabel={`Resend invite to ${caregiver.name}`}
-                        disabled={resendMutation.isPending && resendMutation.variables === caregiver.id}
+                        accessibilityLabel={isCoolingDown
+                          ? `Resend invitation to ${caregiver.name} available in ${resendCooldownSeconds} seconds`
+                          : `Resend invitation to ${caregiver.name}`}
+                        accessibilityHint="Resending replaces the previous invitation code."
+                        disabled={isResending || isCoolingDown}
                         onPress={() => {
                           resendMutation.mutate(caregiver.id, {
                             onSuccess: () => {
                               Alert.alert(
-                                'Invite Sent',
-                                `A fresh invitation code has been sent to ${caregiver.email}. It will remain valid for 72 hours.`,
+                                'Invitation Resent',
+                                `A new invitation code has been sent to ${caregiver.email}. The previous code no longer works. This code is valid for 72 hours.`,
                               );
                             },
                             onError: (err) => {
@@ -170,12 +228,14 @@ export default function ContactsScreen() {
                           });
                         }}
                       >
-                        {resendMutation.isPending && resendMutation.variables === caregiver.id ? (
+                        {isResending ? (
                           <ActivityIndicator size="small" color={colors.brand[600]} />
                         ) : (
                           <>
                             <Ionicons name="send-outline" size={12} color={colors.brand[600]} />
-                            <Text style={styles.resendBtnText}>Resend invite</Text>
+                            <Text style={styles.resendBtnText}>
+                              {isCoolingDown ? `Resend in ${resendCooldownSeconds}s` : 'Resend invitation'}
+                            </Text>
                           </>
                         )}
                       </TouchableOpacity>
@@ -352,6 +412,10 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.sm,
     color: colors.grey[500],
   },
+  inviteTiming: {
+    fontSize: fontSizes.xs,
+    color: colors.grey[400],
+  },
   linkedDate: {
     fontSize: fontSizes.xs,
     color: colors.grey[400],
@@ -367,7 +431,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.brand[200],
     paddingHorizontal: spacing[3],
-    paddingVertical: 4,
+    minHeight: 44,
+    paddingVertical: spacing[2],
+  },
+  resendBtnDisabled: {
+    opacity: 0.6,
   },
   resendBtnText: {
     fontSize: 11,
