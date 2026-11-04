@@ -22,7 +22,6 @@ import {
   clearSessionMetadata,
   setHasRegistered,
   getHasRegistered,
-  getLastUserRole,
   setLastUserRole,
 } from './session.service';
 import { getOnboardingStatus, syncProfileTimeZone, type OnboardingStatus } from './profile.service';
@@ -39,6 +38,8 @@ interface AuthState {
   onboardingStatus: OnboardingStatus | null;
   /** Refreshes the server-backed setup state after an onboarding action. */
   refreshOnboardingStatus: () => Promise<OnboardingStatus>;
+  /** Re-reads the server-backed caregiver relationship after it changes. */
+  refreshUserRole: () => Promise<'caregiver' | 'user' | null>;
   hasRegistered: boolean;
   userRole: 'caregiver' | 'user' | null;
 }
@@ -49,9 +50,28 @@ const AuthContext = createContext<AuthState>({
   isLoading: true,
   onboardingStatus: null,
   refreshOnboardingStatus: async () => 'incomplete',
+  refreshUserRole: async () => null,
   hasRegistered: false,
   userRole: null,
 });
+
+async function resolveUserRole(userId: string): Promise<'caregiver' | 'user' | null> {
+  try {
+    const { count, error } = await supabase
+      .from('caregivers')
+      .select('id', { count: 'exact', head: true })
+      .eq('caregiver_user_id', userId)
+      .eq('status', 'accepted');
+    if (error) throw error;
+
+    const role = count && count > 0 ? 'caregiver' : 'user';
+    await setLastUserRole(role);
+    return role;
+  } catch (error) {
+    console.warn('[Auth] Failed to resolve the server-backed user role:', error);
+    return null;
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -70,29 +90,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Fail closed: a routing or network failure must never unlock the app.
         console.error('[Auth] Failed to read onboarding status:', error);
         return 'incomplete';
-      }
-    }
-
-    async function resolveUserRole(
-      userId: string,
-      cachedRole: 'caregiver' | 'user' | null = null,
-    ): Promise<'caregiver' | 'user' | null> {
-      if (cachedRole) return cachedRole;
-
-      try {
-        const { count, error } = await supabase
-          .from('caregivers')
-          .select('id', { count: 'exact', head: true })
-          .eq('caregiver_user_id', userId)
-          .eq('status', 'accepted');
-        if (error) throw error;
-
-        const role = count && count > 0 ? 'caregiver' : 'user';
-        await setLastUserRole(role);
-        return role;
-      } catch (error) {
-        console.warn('[Auth] Failed to deduce user role:', error);
-        return null;
       }
     }
 
@@ -126,17 +123,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 1. Initial hydration on app launch
     async function initAuth() {
       try {
-        const [sessionRes, registered, cachedRole] = await Promise.all([
+        const [sessionRes, registered] = await Promise.all([
           supabase.auth.getSession(),
           getHasRegistered(),
-          getLastUserRole(),
         ]);
-        let activeRole = cachedRole;
 
         const activeSession = await validateAndApplySession(sessionRes.data.session);
-        const activeOnboardingStatus = activeSession?.user?.id
-          ? await readOnboardingStatus(activeSession.user.id)
-          : null;
+        const [activeOnboardingStatus, activeRole] = activeSession?.user?.id
+          ? await Promise.all([
+              readOnboardingStatus(activeSession.user.id),
+              resolveUserRole(activeSession.user.id),
+            ])
+          : [null, null];
         if (isMounted) {
           setSession(activeSession);
           setOnboardingStatus(activeOnboardingStatus);
@@ -144,10 +142,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setHasRegisteredState(isRegistered);
           if (activeSession) {
             await setHasRegistered(true);
-
-            if (activeSession.user?.id) {
-              activeRole = await resolveUserRole(activeSession.user.id, activeRole);
-            }
             setUserRole(activeRole);
 
             // Pre-seed React Query cache with local check-in timestamp before any screen mounts
@@ -293,6 +287,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  async function refreshUserRole(): Promise<'caregiver' | 'user' | null> {
+    if (!session?.user?.id) {
+      setUserRole(null);
+      return null;
+    }
+
+    const nextRole = await resolveUserRole(session.user.id);
+    setUserRole(nextRole);
+    return nextRole;
+  }
+
   return (
     <AuthContext.Provider
       value={{
@@ -301,6 +306,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         onboardingStatus,
         refreshOnboardingStatus,
+        refreshUserRole,
         hasRegistered,
         userRole,
       }}

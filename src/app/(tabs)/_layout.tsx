@@ -1,9 +1,9 @@
 import { Tabs } from 'expo-router';
-import { View, Text, StyleSheet } from 'react-native';
+import { ActivityIndicator, View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontWeights, spacing } from '../../theme/tokens';
 import { useAuth } from '../../features/auth/AuthContext';
-import { useCaregivers, useCaregiverWatch } from '../../features/contacts';
+import { useCaregiverWatch } from '../../features/contacts';
 import { computeWatchStatus } from '../../utils';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -46,6 +46,12 @@ function TabIcon({
 }
 
 const tabStyles = StyleSheet.create({
+  loadingScreen: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.sky.bg,
+  },
   wrapper: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -86,18 +92,12 @@ export default function TabsLayout() {
   const { user, userRole } = useAuth();
   const userId = user?.id ?? '';
 
-  // Derive role from DB — runs reactively after sign-in.
-  // We fetch both lists; each is small and fast.
-  const { data: caregivers  } = useCaregivers(userId);    // monitored-person view
-  const { data: watchedList } = useCaregiverWatch(userId); // caregiver view
-
-  // Roles are derived reactively after sign-in, with userRole providing the immediate
-  // synchronous baseline from SecureStore on frame 0 so caregivers never flash the member tab.
-  const hasCaregivers = (caregivers?.length ?? 0) > 0;
-  const hasWatched    = (watchedList?.length ?? 0) > 0;
-
-  const isCaregiver = userRole === 'caregiver' || hasWatched;
-  const isMember    = userRole === 'user' || (hasCaregivers || (!hasWatched && userRole !== 'caregiver'));
+  // The accepted caregiver link on the server is the source of truth. Do not
+  // infer a role from loading query data or a local cache: either can briefly
+  // expose the wrong navigation while an invite is being redeemed.
+  const isCaregiver = userRole === 'caregiver';
+  const isMember = userRole === 'user';
+  const { data: watchedList } = useCaregiverWatch(userId, isCaregiver);
   const caregiverAlertCount = (watchedList ?? []).filter(person =>
     person.hasPendingWelfareCheck ||
     computeWatchStatus(person.lastCheckInAt, person.frequencyDays ?? 1) !== 'ok',
@@ -106,6 +106,14 @@ export default function TabsLayout() {
   // Helper: hide a tab without removing its route from the stack.
   // tabBarItemStyle: { display: 'none' } is the Expo Router-safe way to do this.
   const hidden = { tabBarItemStyle: { display: 'none' as const } };
+
+  if (!userRole) {
+    return (
+      <View style={tabStyles.loadingScreen} accessibilityLabel="Loading account">
+        <ActivityIndicator color={colors.brand[600]} />
+      </View>
+    );
+  }
 
   return (
     <Tabs

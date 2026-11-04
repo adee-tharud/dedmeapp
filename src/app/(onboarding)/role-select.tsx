@@ -18,7 +18,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
-import { useAuth, setLastUserRole } from '@/features/auth';
+import { useAuth } from '@/features/auth';
 
 // ── Pear Mark icon ────────────────────────────────────────────────────────────
 function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
@@ -112,14 +112,12 @@ export default function RoleSelectScreen() {
   const handleContinue = () => {
     if (!selected) return;
     if (selected === 'member') {
-      setLastUserRole('user');
       // Explain the trusted-circle alert immediately before caregiver setup.
       router.push({
         pathname: '/(onboarding)/trusted-circle',
         params: { userId },
       });
     } else {
-      setLastUserRole('caregiver');
       // New caregiver invite-code flow
       router.push({
         pathname: '/(onboarding)/caregiver-join',

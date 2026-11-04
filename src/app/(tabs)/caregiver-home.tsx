@@ -11,7 +11,7 @@
  * UI only — data is mocked for now. Functional wiring (useCaregiverWatch hook)
  * comes in the next phase.
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -24,6 +24,7 @@ import {
   Platform,
   Animated,
   Pressable,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -31,7 +32,7 @@ import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { avatarInitial } from '@/utils';
-import { useAuth, setLastUserRole } from '@/features/auth';
+import { useAuth } from '@/features/auth';
 import { useCaregiverWatch, useAcceptCaregiverInvite } from '@/features/contacts';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -226,6 +227,8 @@ export default function CaregiverHomeScreen() {
 
   const {
     data: watchedList,
+    isLoading,
+    isError,
     refetch,
   } = useCaregiverWatch(userId);
 
@@ -234,10 +237,6 @@ export default function CaregiverHomeScreen() {
   const [refreshing, setRefreshing]     = useState(false);
   const [sheetVisible, setSheetVisible] = useState(false);
   const [sheetError, setSheetError]     = useState('');
-
-  useEffect(() => {
-    setLastUserRole('caregiver');
-  }, []);
 
   // Map WatchedPersonRow → WatchedPerson (UI shape)
   const watched: WatchedPerson[] = (watchedList ?? []).map(row => {
@@ -319,8 +318,32 @@ export default function CaregiverHomeScreen() {
           />
         }
       >
+        {/* Keep the result unresolved until the accepted caregiver link has
+            been fetched. Rendering an empty list here causes a visible flash
+            immediately after a successful invite redemption. */}
+        {isLoading && (
+          <View style={styles.emptyState} accessibilityLabel="Loading people you watch">
+            <ActivityIndicator size="large" color={colors.caregiver[700]} />
+            <Text style={styles.emptyTitle}>Loading your watch list…</Text>
+          </View>
+        )}
+
+        {isError && (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyTitle}>We couldn’t load your watch list</Text>
+            <TouchableOpacity
+              style={styles.emptyAddBtn}
+              onPress={() => refetch()}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading your watch list"
+            >
+              <Text style={styles.emptyAddBtnText}>Try again</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Empty state */}
-        {isEmpty && (
+        {!isLoading && !isError && isEmpty && (
           <View style={styles.emptyState}>
             <Text style={styles.emptyIcon}>👥</Text>
             <Text style={styles.emptyTitle}>No one linked yet</Text>
@@ -344,7 +367,7 @@ export default function CaregiverHomeScreen() {
         )}
 
         {/* Cards */}
-        {!isEmpty && (
+        {!isLoading && !isError && !isEmpty && (
           <View style={styles.cardList}>
             {watched.map((person, i) => (
               <WatchedCard key={person.id} person={person} index={i} />

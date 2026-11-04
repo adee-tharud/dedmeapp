@@ -108,7 +108,7 @@ function RootNavigator() {
   }, [onboardingStatus, router, session?.user?.id, userRole]);
 
   useEffect(() => {
-    if (isLoading || (session && onboardingStatus === null)) return;
+    if (isLoading || (session && (onboardingStatus === null || userRole === null))) return;
 
     const inProtectedRoute =
       segments[0] === '(tabs)' ||
