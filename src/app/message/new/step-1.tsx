@@ -14,8 +14,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { StepIndicator } from '../../../components/ui/StepIndicator';
 import { Input } from '../../../components/ui/Input';
 import { Button } from '../../../components/ui/Button';
+import { BackButton } from '@/components/common';
 import { useDraftStore } from '@/features/messages';
-import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '../../../theme/tokens';
+import { colors, fontSizes, fontWeights, radii, spacing } from '../../../theme/tokens';
 
 export default function Step1Screen() {
   const { recipientName, recipientEmail, recipientPhone, setRecipient } = useDraftStore();
@@ -43,11 +44,9 @@ export default function Step1Screen() {
       >
         {/* ── Header ──────────────────────────────────────────────────────── */}
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()} accessibilityLabel="Go back">
-            <Ionicons name="arrow-back" size={20} color={colors.brand[900]} />
-          </TouchableOpacity>
+          <BackButton onPress={() => router.back()} />
           <Text style={styles.headerTitle}>New secret message</Text>
-          <View style={{ width: 40 }} />
+          <View style={{ width: 72 }} />
         </View>
 
         <View style={styles.stepRow}>
@@ -128,11 +127,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[5],
     paddingTop: spacing[3],
     paddingBottom: spacing[2],
-  },
-  backBtn: {
-    width: 40, height: 40, borderRadius: radii.full,
-    backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center',
-    ...shadows.subtle,
   },
   headerTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.brand[900] },
   stepRow: { alignItems: 'center', paddingBottom: spacing[4] },

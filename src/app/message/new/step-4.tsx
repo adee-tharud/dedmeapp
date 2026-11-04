@@ -12,9 +12,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { StepIndicator } from '@/components/ui/StepIndicator';
 import { Button } from '@/components/ui/Button';
+import { BackButton } from '@/components/common';
 import { useDraftStore, useCreateMessage } from '@/features/messages';
 import { useAuth } from '@/features/auth/AuthContext';
-import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
+import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 
 function ReviewRow({
   sectionLabel,
@@ -81,11 +82,9 @@ export default function Step4Screen() {
     <SafeAreaView style={styles.safe}>
       {/* ── Header ────────────────────────────────────────────────────────── */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()} accessibilityLabel="Go back">
-          <Ionicons name="arrow-back" size={20} color={colors.brand[900]} />
-        </TouchableOpacity>
+        <BackButton onPress={() => router.back()} />
         <Text style={styles.headerTitle}>New secret message</Text>
-        <View style={{ width: 40 }} />
+        <View style={{ width: 72 }} />
       </View>
 
       <View style={styles.stepRow}>
@@ -172,11 +171,6 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: spacing[5], paddingTop: spacing[3], paddingBottom: spacing[2],
-  },
-  backBtn: {
-    width: 40, height: 40, borderRadius: radii.full,
-    backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center',
-    ...shadows.subtle,
   },
   headerTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.brand[900] },
   stepRow: { alignItems: 'center', paddingBottom: spacing[4] },
