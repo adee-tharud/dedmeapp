@@ -48,11 +48,11 @@ export function useCaregivers(userId: string) {
  *
  * staleTime is shorter (2 min) because check-in status changes regularly.
  */
-export function useCaregiverWatch(userId: string) {
+export function useCaregiverWatch(userId: string, enabled = true) {
   return useQuery({
     queryKey: caregiverKeys.watch(userId),
     queryFn: () => getCaregiverWatch(userId),
-    enabled: !!userId,
+    enabled: !!userId && enabled,
     staleTime: 2 * 60 * 1000,
   });
 }
@@ -86,8 +86,22 @@ export function useAcceptCaregiverInvite(userId: string) {
 
   return useMutation({
     mutationFn: (token: string) => acceptCaregiverInvite(token, userId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: caregiverKeys.watch(userId) });
+    onSuccess: async () => {
+      // Wait for the server-confirmed watch list before the caregiver flow
+      // navigates away. An invalidated cached [] otherwise renders the empty
+      // state for a frame before the newly accepted relationship arrives.
+      try {
+        await qc.fetchQuery({
+          queryKey: caregiverKeys.watch(userId),
+          queryFn: () => getCaregiverWatch(userId),
+          staleTime: 0,
+        });
+      } catch (error) {
+        // The invite is already accepted on the server. Keep navigation
+        // available and let the watch screen present its retry state instead.
+        console.warn('[Caregiver] Failed to prefetch the updated watch list:', error);
+        await qc.invalidateQueries({ queryKey: caregiverKeys.watch(userId) });
+      }
     },
   });
 }

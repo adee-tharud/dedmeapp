@@ -23,9 +23,8 @@ import * as Haptics from 'expo-haptics';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { formatReminderTime } from '@/features/settings';
 import { useAuth } from '@/features/auth/AuthContext';
-import { useProfile, setLastUserRole } from '@/features/auth';
+import { useProfile } from '@/features/auth';
 import { useLatestCheckIn, useRecordCheckIn, isCheckInDue, isCheckedInToday } from '@/features/checkin';
-import { useCaregivers, useCaregiverWatch } from '@/features/contacts';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const OUTER_RING_SIZE = Math.min(SCREEN_WIDTH * 0.68, 252);
@@ -43,19 +42,11 @@ export default function HomeScreen() {
   // ── Data fetching — via hook layer, never raw service calls ───────────────
   const { data: profile }       = useProfile();
   const { data: latestCheckIn, isLoading: isCheckInLoading } = useLatestCheckIn(userId);
-  const { data: caregivers }    = useCaregivers(userId);
-  const { data: watchedList }   = useCaregiverWatch(userId);
-
-  const isCaregiverOnly = (watchedList?.length ?? 0) > 0 && (caregivers?.length ?? 0) === 0;
-
   useEffect(() => {
-    if (userRole === 'caregiver' || isCaregiverOnly) {
-      setLastUserRole('caregiver');
+    if (userRole === 'caregiver') {
       router.replace('/(tabs)/caregiver-home');
-    } else if (caregivers && caregivers.length > 0) {
-      setLastUserRole('user');
     }
-  }, [userRole, isCaregiverOnly, caregivers]);
+  }, [userRole]);
 
   // ── Derived state ──────────────────────────────────────────────────────────
   const displayName      = profile?.name?.trim().split(' ')[0] ?? null;
@@ -130,7 +121,7 @@ export default function HomeScreen() {
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
-  if (userRole === 'caregiver' || isCaregiverOnly) {
+  if (userRole === 'caregiver') {
     return null;
   }
 

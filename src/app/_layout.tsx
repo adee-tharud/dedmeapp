@@ -108,7 +108,7 @@ function RootNavigator() {
   }, [onboardingStatus, router, session?.user?.id, userRole]);
 
   useEffect(() => {
-    if (isLoading || (session && onboardingStatus === null)) return;
+    if (isLoading || (session && (onboardingStatus === null || userRole === null))) return;
 
     const inProtectedRoute =
       segments[0] === '(tabs)' ||
@@ -156,6 +156,7 @@ function RootNavigator() {
         }}
       >
         <Stack.Screen name="index" />
+        <Stack.Screen name="intro/[step]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(onboarding)" />
         <Stack.Screen name="(tabs)" />
