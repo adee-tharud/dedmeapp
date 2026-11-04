@@ -113,9 +113,9 @@ export default function RoleSelectScreen() {
     if (!selected) return;
     if (selected === 'member') {
       setLastUserRole('user');
-      // Existing monitored-person onboarding flow
+      // Explain the trusted-circle alert immediately before caregiver setup.
       router.push({
-        pathname: '/(onboarding)/caregiver',
+        pathname: '/(onboarding)/trusted-circle',
         params: { userId },
       });
     } else {

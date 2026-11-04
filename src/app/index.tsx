@@ -113,7 +113,7 @@ export default function WelcomeScreen() {
           <TouchableOpacity
             style={styles.btn}
             activeOpacity={0.88}
-            onPress={() => router.push('/(auth)/')}
+            onPress={() => router.push('/intro/one-tap')}
             accessibilityRole="button"
             accessibilityLabel="Show me how"
           >

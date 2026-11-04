@@ -124,7 +124,7 @@ export default function MessagesScreen() {
             </Text>
             <TouchableOpacity
               style={styles.emptyBtn}
-              onPress={() => router.push('/message/new/step-1')}
+              onPress={() => router.push('/message/new/vault-intro')}
             >
               <Text style={styles.emptyBtnText}>Write your first message</Text>
             </TouchableOpacity>
@@ -178,7 +178,7 @@ export default function MessagesScreen() {
         {(messages?.length ?? 0) > 0 && (
           <View style={styles.ctaBanner}>
             <Image
-              source={require('../../../assets/logo1.png')}
+              source={require('../../../assets/Pear mark.svg')}
               style={styles.ctaMascot}
               resizeMode="contain"
             />
