@@ -172,7 +172,13 @@ export default function SettingsScreen() {
           </View>
           <View style={styles.profileInfo}>
             <Text style={styles.profileName}>{displayName}</Text>
-            <Text style={styles.profileEmail}>{displayEmail}</Text>
+            <Text
+              style={styles.profileEmail}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {displayEmail}
+            </Text>
           </View>
           <View style={styles.profileBadge}>
             <Text style={styles.profileBadgeText}>Yearly</Text>
@@ -398,7 +404,7 @@ const styles = StyleSheet.create({
     fontWeight: fontWeights.bold,
     color: colors.white,
   },
-  profileInfo: { flex: 1, gap: 2 },
+  profileInfo: { flex: 1, minWidth: 0, gap: 2 },
   profileName: {
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
@@ -409,6 +415,7 @@ const styles = StyleSheet.create({
     color: colors.grey[500],
   },
   profileBadge: {
+    flexShrink: 0,
     backgroundColor: colors.brand[100],
     borderRadius: radii.full,
     paddingHorizontal: spacing[3],

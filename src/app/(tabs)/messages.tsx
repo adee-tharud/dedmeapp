@@ -177,11 +177,11 @@ export default function MessagesScreen() {
         {/* ── Add another CTA ───────────────────────────────────────────────── */}
         {(messages?.length ?? 0) > 0 && (
           <View style={styles.ctaBanner}>
-            <Image
+            {/* <Image
               source={require('../../../assets/Pear mark.svg')}
               style={styles.ctaMascot}
               resizeMode="contain"
-            />
+            /> */}
             <View style={styles.ctaText}>
               <Text style={styles.ctaTitle}>Want to leave another note?</Text>
               <Text style={styles.ctaSubtitle}>Say what matters, in your own time.</Text>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   View,
   Text,
@@ -13,7 +13,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { StepIndicator } from '@/components/ui/StepIndicator';
 import { Button } from '@/components/ui/Button';
 import { BackButton } from '@/components/common';
-import { useDraftStore, useCreateMessage } from '@/features/messages';
+import { useDraftStore } from '@/features/messages';
+import { useSaveAndActivateMessage } from '@/features/messages/useSaveAndActivateMessage';
 import { useAuth } from '@/features/auth/AuthContext';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 
@@ -22,19 +23,23 @@ function ReviewRow({
   value,
   subValue,
   onEdit,
+  disabled,
 }: {
   sectionLabel: string;
   value: string;
   subValue?: string;
   onEdit: () => void;
+  disabled: boolean;
 }) {
   return (
     <View style={styles.reviewCard}>
       <View style={styles.reviewHeader}>
         <Text style={styles.reviewLabel}>{sectionLabel}</Text>
-        <TouchableOpacity onPress={onEdit} accessibilityLabel={`Edit ${sectionLabel}`} accessibilityRole="button">
-          <Text style={styles.editText}>Edit</Text>
-        </TouchableOpacity>
+        {!disabled && (
+          <TouchableOpacity onPress={onEdit} accessibilityLabel={`Edit ${sectionLabel}`} accessibilityRole="button">
+            <Text style={styles.editText}>Edit</Text>
+          </TouchableOpacity>
+        )}
       </View>
       <Text style={styles.reviewValue}>{value}</Text>
       {subValue ? <Text style={styles.reviewSubValue}>{subValue}</Text> : null}
@@ -46,8 +51,14 @@ export default function Step4Screen() {
   const { recipientName, recipientEmail, recipientPhone, body, timing, confirmed, setConfirmed, reset } = useDraftStore();
   const { user } = useAuth();
 
-  // ✅ Hook handles encryption, Supabase insert, and cache invalidation
-  const createMessage = useCreateMessage(user?.id ?? '');
+  const saveAndActivate = useSaveAndActivateMessage(user?.id ?? '');
+  const submissionInFlight = useRef(false);
+  const editingLocked = saveAndActivate.isPending || !!saveAndActivate.savedMessageId;
+  const progressLabel = saveAndActivate.stage === 'saving'
+    ? 'Encrypting and saving…'
+    : saveAndActivate.stage === 'activating'
+      ? 'Activating your message…'
+      : 'Confirming activation…';
 
   const timingLabel =
     timing === 'full_plan' ? 'After the full check-in plan' : 'After a longer wait';
@@ -55,27 +66,24 @@ export default function Step4Screen() {
   const bodyPreview =
     body.length > 60 ? `"${body.slice(0, 60)}…"` : `"${body}"`;
 
-  const handleActivate = () => {
-    if (!user) return;
-    createMessage.mutate(
-      {
-        userId:         user.id,
+  const handleActivate = async () => {
+    if (!user || !confirmed || submissionInFlight.current) return;
+    submissionInFlight.current = true;
+    try {
+      await saveAndActivate.mutateAsync({
         recipientName,
         recipientEmail,
         recipientPhone: recipientPhone || undefined,
         body,
         timingType:     timing,
-      },
-      {
-        onSuccess: () => {
-          reset(); // clear draft store only after successful save
-          router.replace('/message/new/step-5');
-        },
-        onError: (err) => {
-          console.error('[Step4] createMessage failed:', err);
-        },
-      },
-    );
+      });
+      reset(); // Clear the composer only after server-confirmed activation.
+      router.replace('/message/new/step-5');
+    } catch {
+      // The hook exposes the failure below and retains the saved draft for retry.
+    } finally {
+      submissionInFlight.current = false;
+    }
   };
 
   return (
@@ -106,16 +114,19 @@ export default function Step4Screen() {
             value={recipientName}
             subValue={recipientEmail}
             onEdit={() => router.push('/message/new/step-1')}
+            disabled={editingLocked}
           />
           <ReviewRow
             sectionLabel="MESSAGE"
             value={bodyPreview}
             onEdit={() => router.push('/message/new/step-2')}
+            disabled={editingLocked}
           />
           <ReviewRow
             sectionLabel="SEND TIMING"
             value={timingLabel}
             onEdit={() => router.push('/message/new/step-3')}
+            disabled={editingLocked}
           />
         </View>
 
@@ -123,9 +134,10 @@ export default function Step4Screen() {
         <TouchableOpacity
           style={styles.checkboxRow}
           onPress={() => setConfirmed(!confirmed)}
+          disabled={saveAndActivate.isPending}
           activeOpacity={0.8}
           accessibilityRole="checkbox"
-          accessibilityState={{ checked: confirmed }}
+          accessibilityState={{ checked: confirmed, disabled: saveAndActivate.isPending }}
           accessibilityLabel="I understand this message cannot be recalled once sent"
         >
           <View style={[styles.checkbox, confirmed && styles.checkboxChecked,]}>
@@ -138,26 +150,41 @@ export default function Step4Screen() {
         </TouchableOpacity>
 
         {/* ── Error banner ──────────────────────────────────────────────────  */}
-        {createMessage.isError ? (
-          <View style={styles.errorBanner}>
+        {saveAndActivate.isError ? (
+          <View style={styles.errorBanner} accessibilityLiveRegion="polite">
             <Ionicons name="alert-circle-outline" size={16} color={colors.surface.dangerText} />
-            <Text style={styles.errorText}>Could not save your message. Please try again.</Text>
+            <Text style={styles.errorText}>
+              {saveAndActivate.savedMessageId
+                ? 'Your message was saved, but activation could not be confirmed. Retry activation or open the saved message to check its status.'
+                : 'Could not save your message. Please try again.'}
+            </Text>
           </View>
         ) : null}
+
+        {saveAndActivate.isError && saveAndActivate.savedMessageId && (
+          <Button
+            label="Open saved message"
+            variant="outline"
+            onPress={() => router.replace({
+              pathname: '/message/[id]',
+              params: { id: saveAndActivate.savedMessageId! },
+            })}
+          />
+        )}
 
         <View style={styles.spacer} />
 
         {/* ── Activate button ───────────────────────────────────────────────  */}
-        {createMessage.isPending ? (
+        {saveAndActivate.isPending ? (
           <View style={styles.savingRow}>
             <ActivityIndicator color={colors.brand[700]} />
-            <Text style={styles.savingText}>Encrypting and saving…</Text>
+            <Text style={styles.savingText}>{progressLabel}</Text>
           </View>
         ) : (
           <Button
-            label="Save and activate"
+            label={saveAndActivate.savedMessageId ? 'Retry activation' : 'Save and activate'}
             onPress={handleActivate}
-            disabled={!confirmed || createMessage.isPending}
+            disabled={!confirmed || saveAndActivate.isPending || !user}
             style={[styles.activateBtn, !confirmed && styles.activateBtnDisabled]}
           />
         )}
