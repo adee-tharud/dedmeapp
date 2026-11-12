@@ -2,12 +2,14 @@ import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   activateMessage,
+  countStoredMessages,
   createMessage,
   fetchMessage,
   messageKeys,
   type CreateMessageInput,
   type DecryptedMessage,
 } from './messages.service';
+import { ACCOUNT_LIMITS, AccountLimitError } from '@/features/limits/account-limits';
 
 type MessageInput = Omit<CreateMessageInput, 'userId'>;
 type SaveStage = 'saving' | 'activating' | 'verifying';
@@ -27,6 +29,13 @@ export function useSaveAndActivateMessage(userId: string) {
 
       if (!id) {
         setStage('saving');
+        // Recheck the server immediately before creation. A second device may
+        // have taken the last slot since this composer opened.
+        const count = await countStoredMessages(userId);
+        queryClient.setQueryData(messageKeys.count(userId), count);
+        if (count >= ACCOUNT_LIMITS.secretMessages) {
+          throw new AccountLimitError('secretMessages');
+        }
         const draft = await createMessage({ ...input, userId });
         id = draft.id;
         // Retain the saved ID immediately so activation retries never insert
@@ -54,6 +63,7 @@ export function useSaveAndActivateMessage(userId: string) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: messageKeys.byUser(userId) });
+      void queryClient.invalidateQueries({ queryKey: messageKeys.count(userId) });
       const saved = savedDraft.current;
       if (saved?.userId === userId) {
         void queryClient.invalidateQueries({ queryKey: messageKeys.detail(saved.id) });

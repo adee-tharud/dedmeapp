@@ -70,11 +70,10 @@ Ready-to-use hooks for Meta Ads, TikTok / Reels, Google Search, and X (Twitter):
 
 ---
 
-## 💎 Pricing & Plans
+## Free access
 
-- **Free Tier:** 1 Caregiver · 1 Secret Message · Core check-in & reminder system.
-- **Yearly Plan ($24.99/yr):** Up to 5 Caregivers · Unlimited encrypted messages · Best value for individuals.
-- **Lifetime Plan ($59.99):** Complete peace of mind, forever.
+PearTap is currently free to use.
+Each monitored account can add up to **2 caregivers** and store up to **2 secret messages**. Saved pending or accepted caregivers count toward the caregiver limit; stored messages count regardless of status. Check-ins, reminders, and the safety plan remain available.
 
 ---
 

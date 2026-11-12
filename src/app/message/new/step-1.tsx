@@ -16,6 +16,7 @@ import { Input } from '../../../components/ui/Input';
 import { Button } from '../../../components/ui/Button';
 import { BackButton } from '@/components/common';
 import { useDraftStore } from '@/features/messages';
+import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../../theme/tokens';
 
 export default function Step1Screen() {
@@ -62,6 +63,7 @@ export default function Step1Screen() {
           {/* ── Step label ────────────────────────────────────────────────── */}
           <Text style={styles.stepLabel}>STEP 1 OF 4</Text>
           <Text style={styles.title}>Who is it for?</Text>
+          <Text style={styles.allowance}>You can store up to {ACCOUNT_LIMITS.secretMessages} secret messages.</Text>
 
           {/* ── Form ──────────────────────────────────────────────────────── */}
           <View style={styles.form}>
@@ -134,6 +136,7 @@ const styles = StyleSheet.create({
   scrollContent: { paddingHorizontal: spacing[6], paddingBottom: spacing[6], gap: spacing[4] },
   stepLabel: { fontSize: fontSizes.xs, fontWeight: fontWeights.bold, color: colors.brand[600], letterSpacing: 1 },
   title: { fontSize: fontSizes['3xl'], fontWeight: fontWeights.extrabold, color: colors.brand[900], letterSpacing: -0.6, marginTop: -spacing[2] },
+  allowance: { fontSize: fontSizes.sm, color: colors.grey[600] },
   form: { gap: spacing[4] },
   infoBanner: {
     flexDirection: 'row', alignItems: 'center', gap: spacing[3],

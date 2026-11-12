@@ -142,6 +142,8 @@ Evidence: [Delete handler](/Users/adeeshatharud/myworks/deadme/src/app/(tabs)/se
 
 ### F12 · P1 · Subscription screens display unsupported account state
 
+**Resolution (11 November 2026):** The free-launch work removes plan selection from registration, the Settings badge and billing row, and the Circle membership promotion. The current [presentation cleanup](SUBSCRIPTION_PRESENTATION_REMOVAL.md) and [free-launch plan](FREE_LAUNCH_PLAN.md) document the change. This finding and its original evidence are retained as the historical review record.
+
 **Source-confirmed.** Plan selection offers a two-week free trial or $4.99 monthly option, but selection only affects UI text; both choices call the same onboarding RPC without persisting a plan or purchasing anything. The monthly option uses the internal ID `yearly`. Settings always displays “Yearly” and “Renews Jan 2026,” a past date at review time, and billing does nothing. Circle separately describes a free caregiver allowance.
 
 **Change:** agree on actual plans and entitlements. Display server/store-confirmed state and dates; show a clear non-billing setup screen while purchasing is unavailable. Restore/manage subscription controls belong with a real purchase implementation.

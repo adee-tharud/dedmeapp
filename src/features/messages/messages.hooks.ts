@@ -6,6 +6,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchMessages,
+  countStoredMessages,
   fetchMessage,
   createMessage,
   updateMessage,
@@ -14,6 +15,7 @@ import {
   messageKeys,
 } from './messages.service';
 import type { CreateMessageInput, UpdateMessageInput } from './messages.service';
+import { AccountLimitError } from '@/features/limits/account-limits';
 
 export { messageKeys };
 
@@ -28,6 +30,16 @@ export function useMessages(userId: string) {
     queryFn: () => fetchMessages(userId),
     enabled: !!userId,
     staleTime: 60 * 1000,
+  });
+}
+
+/** Lightweight, authoritative usage check for list and composer entry. */
+export function useMessageCount(userId: string) {
+  return useQuery({
+    queryKey: messageKeys.count(userId),
+    queryFn: () => countStoredMessages(userId),
+    enabled: !!userId,
+    staleTime: 0,
   });
 }
 
@@ -49,8 +61,15 @@ export function useCreateMessage(userId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateMessageInput) => createMessage(input),
+    onError: (error) => {
+      if (error instanceof AccountLimitError) {
+        void qc.invalidateQueries({ queryKey: messageKeys.byUser(userId) });
+        void qc.invalidateQueries({ queryKey: messageKeys.count(userId) });
+      }
+    },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: messageKeys.byUser(userId) });
+      void qc.invalidateQueries({ queryKey: messageKeys.byUser(userId) });
+      void qc.invalidateQueries({ queryKey: messageKeys.count(userId) });
     },
   });
 }
@@ -72,7 +91,8 @@ export function useDeleteMessage(userId: string) {
   return useMutation({
     mutationFn: (id: string) => deleteMessage(id, userId),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: messageKeys.byUser(userId) });
+      void qc.invalidateQueries({ queryKey: messageKeys.byUser(userId) });
+      void qc.invalidateQueries({ queryKey: messageKeys.count(userId) });
     },
   });
 }

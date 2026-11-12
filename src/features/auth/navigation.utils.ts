@@ -1,0 +1,42 @@
+import type { OnboardingStatus } from './profile.service';
+
+interface NavigationState {
+  authenticated: boolean;
+  isLoading: boolean;
+  onboardingStatus: OnboardingStatus | null;
+  userRole: 'caregiver' | 'user' | null;
+  hasRegistered: boolean;
+  segment: string | undefined;
+}
+
+/** The same auth/setup gate serves normal navigation and incoming deep links. */
+export function getAuthRedirect(state: NavigationState) {
+  const { authenticated, isLoading, onboardingStatus, userRole, hasRegistered, segment } = state;
+  if (isLoading || (authenticated && (onboardingStatus === null || userRole === null))) return null;
+
+  const protectedRoute = ['(tabs)', 'message', '(onboarding)', 'welfare-check', 'settings', 'safety-plan', 'invite-caregiver']
+    .includes(segment ?? '');
+  const welcomeRoute = !segment || segment === 'index';
+
+  if (!authenticated && protectedRoute) {
+    return hasRegistered ? '/(auth)/sign-in' : '/(auth)/';
+  }
+  if (authenticated && onboardingStatus === 'incomplete' && segment !== '(onboarding)') {
+    return '/(onboarding)/role-select';
+  }
+  if (authenticated && onboardingStatus === 'complete' && segment === 'invite-caregiver' && userRole === 'caregiver') {
+    return '/(tabs)/caregiver-home';
+  }
+  if (authenticated && onboardingStatus === 'complete'
+      && (welcomeRoute || segment === '(auth)' || segment === '(onboarding)')) {
+    return userRole === 'caregiver' ? '/(tabs)/caregiver-home' : '/(tabs)';
+  }
+  if (!authenticated && welcomeRoute && hasRegistered) return '/(auth)/sign-in';
+  return null;
+}
+
+/** Start the welcome guide only after the auth redirect has reached the tabs. */
+export function canStartReminderGuide(state: Omit<NavigationState, 'hasRegistered'>): boolean {
+  return !state.isLoading && state.authenticated && state.onboardingStatus === 'complete'
+    && state.userRole === 'user' && state.segment === '(tabs)';
+}

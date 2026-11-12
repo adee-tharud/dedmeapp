@@ -16,6 +16,7 @@ import { BackButton } from '@/components/common';
 import { useDraftStore } from '@/features/messages';
 import { useSaveAndActivateMessage } from '@/features/messages/useSaveAndActivateMessage';
 import { useAuth } from '@/features/auth/AuthContext';
+import { ACCOUNT_LIMITS, AccountLimitError } from '@/features/limits/account-limits';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 
 function ReviewRow({
@@ -106,6 +107,7 @@ export default function Step4Screen() {
       >
         <Text style={styles.stepLabel}>STEP 4 OF 4</Text>
         <Text style={styles.title}>Review carefully</Text>
+        <Text style={styles.allowance}>You can store up to {ACCOUNT_LIMITS.secretMessages} secret messages.</Text>
 
         {/* ── Review cards ──────────────────────────────────────────────────  */}
         <View style={styles.reviewList}>
@@ -156,7 +158,9 @@ export default function Step4Screen() {
             <Text style={styles.errorText}>
               {saveAndActivate.savedMessageId
                 ? 'Your message was saved, but activation could not be confirmed. Retry activation or open the saved message to check its status.'
-                : 'Could not save your message. Please try again.'}
+                : saveAndActivate.error instanceof AccountLimitError
+                  ? saveAndActivate.error.message
+                  : 'Could not save your message. Your words are still here; please try again.'}
             </Text>
           </View>
         ) : null}
@@ -205,6 +209,7 @@ const styles = StyleSheet.create({
   scrollContent: { paddingHorizontal: spacing[6], paddingBottom: spacing[6], gap: spacing[4], flexGrow: 1 },
   stepLabel: { fontSize: fontSizes.xs, fontWeight: fontWeights.bold, color: colors.brand[600], letterSpacing: 1 },
   title: { fontSize: fontSizes['3xl'], fontWeight: fontWeights.extrabold, color: colors.brand[900], letterSpacing: -0.6, marginTop: -spacing[2] },
+  allowance: { fontSize: fontSizes.sm, color: colors.grey[600] },
 
   reviewList: { gap: spacing[3] },
   reviewCard: {

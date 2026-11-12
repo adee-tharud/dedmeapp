@@ -4,6 +4,7 @@
 // Service (for callers outside React components)
 export {
   fetchMessages,
+  countStoredMessages,
   fetchMessage,
   createMessage,
   updateMessage,
@@ -20,6 +21,7 @@ export type {
 // Hooks (preferred for React components)
 export {
   useMessages,
+  useMessageCount,
   useMessage,
   useCreateMessage,
   useUpdateMessage,

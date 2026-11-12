@@ -11,7 +11,6 @@ import React from 'react';
 import {
   View,
   Text,
-  Image,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
@@ -23,8 +22,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { useAuth } from '@/features/auth/AuthContext';
-import { useMessages } from '@/features/messages';
+import { useMessages, useMessageCount } from '@/features/messages';
 import type { DecryptedMessage } from '@/features/messages';
+import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
 import { formatRelativeDate, bodyPreview, avatarInitial } from '@/utils';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -58,6 +58,10 @@ export default function MessagesScreen() {
 
   // ✅ Uses useMessages hook — no raw service call in the screen
   const { data: messages, isLoading, isError, refetch } = useMessages(userId);
+  const messageCount = useMessageCount(userId);
+  const countKnown = !!user && messageCount.data !== undefined && !messageCount.isError;
+  const atCapacity = countKnown && messageCount.data >= ACCOUNT_LIMITS.secretMessages;
+  const canCreate = countKnown && !messageCount.isFetching && !atCapacity && !isLoading && !isError;
 
   const handleSecurityInfo = () => {
     Alert.alert(
@@ -98,6 +102,29 @@ export default function MessagesScreen() {
           </Text>
         </View>
 
+        <View style={styles.allowanceBlock}>
+          <Text style={styles.allowanceText}>You can store up to {ACCOUNT_LIMITS.secretMessages} secret messages.</Text>
+          {messageCount.isFetching && (
+            <View style={styles.countLoading}>
+              <ActivityIndicator size="small" color={colors.brand[600]} />
+              <Text style={styles.allowanceText}>Checking available space…</Text>
+            </View>
+          )}
+          {countKnown && <Text style={styles.usageText}>
+            {messageCount.data} of {ACCOUNT_LIMITS.secretMessages} secret messages
+          </Text>}
+          {atCapacity && <Text style={styles.limitText}>
+            You&apos;ve reached the limit of {ACCOUNT_LIMITS.secretMessages} secret messages.
+          </Text>}
+        </View>
+
+        {messageCount.isError && (
+          <TouchableOpacity style={styles.errorBanner} onPress={() => { void messageCount.refetch(); }} accessibilityRole="button" accessibilityLabel="Retry checking message allowance">
+            <Ionicons name="alert-circle-outline" size={18} color={colors.surface.dangerText} />
+            <Text style={styles.errorText}>Could not check message allowance. Tap to retry.</Text>
+          </TouchableOpacity>
+        )}
+
         {/* ── Loading ──────────────────────────────────────────────────────── */}
         {isLoading && (
           <View style={styles.centerState}>
@@ -123,8 +150,11 @@ export default function MessagesScreen() {
               Write something to the people who matter — they&apos;ll only receive it if they need to.
             </Text>
             <TouchableOpacity
-              style={styles.emptyBtn}
+              style={[styles.emptyBtn, !canCreate && styles.createDisabled]}
               onPress={() => router.push('/message/new/vault-intro')}
+              disabled={!canCreate}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canCreate }}
             >
               <Text style={styles.emptyBtnText}>Write your first message</Text>
             </TouchableOpacity>
@@ -175,23 +205,22 @@ export default function MessagesScreen() {
         )}
 
         {/* ── Add another CTA ───────────────────────────────────────────────── */}
-        {(messages?.length ?? 0) > 0 && (
+        {!isError && (messages?.length ?? 0) > 0 && (
           <View style={styles.ctaBanner}>
-            {/* <Image
-              source={require('../../../assets/Pear mark.svg')}
-              style={styles.ctaMascot}
-              resizeMode="contain"
-            /> */}
             <View style={styles.ctaText}>
-              <Text style={styles.ctaTitle}>Want to leave another note?</Text>
-              <Text style={styles.ctaSubtitle}>Say what matters, in your own time.</Text>
+              <Text style={styles.ctaTitle}>{atCapacity ? 'Your message space is full' : 'Want to leave another note?'}</Text>
+              <Text style={styles.ctaSubtitle}>
+                {atCapacity ? `You can store up to ${ACCOUNT_LIMITS.secretMessages} secret messages.` : 'Say what matters, in your own time.'}
+              </Text>
             </View>
             <TouchableOpacity
-              style={styles.ctaBtn}
+              style={[styles.ctaBtn, !canCreate && styles.createDisabled]}
               onPress={() => router.push('/message/new/step-1')}
               activeOpacity={0.85}
               accessibilityLabel="Add a new message"
               accessibilityRole="button"
+              accessibilityState={{ disabled: !canCreate }}
+              disabled={!canCreate}
             >
               <Ionicons name="add" size={18} color={colors.brand[800]} />
               <Text style={styles.ctaBtnText}>Add</Text>
@@ -276,6 +305,11 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontWeight: fontWeights.regular,
   },
+  allowanceBlock: { gap: spacing[2] },
+  countLoading: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
+  allowanceText: { fontSize: fontSizes.sm, color: colors.grey[600] },
+  usageText: { fontSize: fontSizes.sm, fontWeight: fontWeights.bold, color: colors.brand[700] },
+  limitText: { fontSize: fontSizes.sm, color: colors.surface.dangerText, lineHeight: 20 },
 
   // Loading / Error
   centerState: { alignItems: 'center', gap: spacing[3], paddingVertical: spacing[8] },
@@ -312,6 +346,7 @@ const styles = StyleSheet.create({
   emptyBtnText: {
     color: colors.white, fontWeight: fontWeights.bold, fontSize: fontSizes.md,
   },
+  createDisabled: { opacity: 0.5 },
 
   // Cards
   cardList: { gap: spacing[3] },
@@ -338,7 +373,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: spacing[4],
     backgroundColor: colors.sky.circle1, borderRadius: radii.xl, padding: spacing[5],
   },
-  ctaMascot: { width: 56, height: 56, flexShrink: 0 },
   ctaText: { flex: 1, gap: 4 },
   ctaTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.brand[900] },
   ctaSubtitle: { fontSize: fontSizes.sm, color: colors.grey[500] },

@@ -13,7 +13,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { useAuth } from '@/features/auth/AuthContext';
-import { useCaregivers, useResendCaregiverInvite } from '@/features/contacts';
+import { useCaregivers, useResendCaregiverInvite, useCancelCaregiverInvite } from '@/features/contacts';
+import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
 import { avatarInitial } from '@/utils';
 
 const RESEND_COOLDOWN_MS = 60 * 1000;
@@ -80,8 +81,12 @@ export default function ContactsScreen() {
   const [currentTime, setCurrentTime] = React.useState(() => Date.now());
 
   // ✅ Real data from Supabase via hook layer
-  const { data: caregivers, isLoading, isError, refetch } = useCaregivers(userId);
+  const { data: caregivers, isLoading, isFetching, isError, refetch } = useCaregivers(userId, 0);
   const resendMutation = useResendCaregiverInvite(userId);
+  const cancelMutation = useCancelCaregiverInvite(userId);
+  const countKnown = !!user && caregivers !== undefined && !isLoading && !isError;
+  const caregiverCount = caregivers?.length ?? 0;
+  const atCapacity = countKnown && caregiverCount >= ACCOUNT_LIMITS.caregivers;
   const hasActiveResendCooldown = caregivers?.some(
     (caregiver) => caregiver.status === 'pending'
       && getResendCooldownSeconds(caregiver.last_invite_sent_at, currentTime) > 0,
@@ -165,6 +170,7 @@ export default function ContactsScreen() {
                 currentTime,
               );
               const isResending = resendMutation.isPending && resendMutation.variables === caregiver.id;
+              const isCancelling = cancelMutation.isPending && cancelMutation.variables === caregiver.id;
               const isCoolingDown = resendCooldownSeconds > 0;
               const acceptedDate = caregiver.accepted_at
                 ? new Date(caregiver.accepted_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
@@ -205,7 +211,7 @@ export default function ContactsScreen() {
                       <TouchableOpacity
                         style={[
                           styles.resendBtn,
-                          (isResending || isCoolingDown) && styles.resendBtnDisabled,
+                          (isResending || isCoolingDown || isCancelling) && styles.resendBtnDisabled,
                         ]}
                         activeOpacity={0.75}
                         accessibilityRole="button"
@@ -213,7 +219,7 @@ export default function ContactsScreen() {
                           ? `Resend invitation to ${caregiver.name} available in ${resendCooldownSeconds} seconds`
                           : `Resend invitation to ${caregiver.name}`}
                         accessibilityHint="Resending replaces the previous invitation code."
-                        disabled={isResending || isCoolingDown}
+                        disabled={isResending || isCoolingDown || isCancelling}
                         onPress={() => {
                           resendMutation.mutate(caregiver.id, {
                             onSuccess: () => {
@@ -237,6 +243,31 @@ export default function ContactsScreen() {
                               {isCoolingDown ? `Resend in ${resendCooldownSeconds}s` : 'Resend invitation'}
                             </Text>
                           </>
+                        )}
+                      </TouchableOpacity>
+                    )}
+                    {isPending && (
+                      <TouchableOpacity
+                        style={[styles.resendBtn, isCancelling && styles.resendBtnDisabled]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Cancel invitation to ${caregiver.name}`}
+                        accessibilityState={{ disabled: isCancelling || isResending }}
+                        disabled={isCancelling || isResending}
+                        onPress={() => Alert.alert(
+                          'Cancel invitation?',
+                          `Cancel the invitation to ${caregiver.name}? Their current code will stop working.`,
+                          [
+                            { text: 'Keep invitation', style: 'cancel' },
+                            { text: 'Cancel invitation', style: 'destructive', onPress: () => {
+                              cancelMutation.mutate(caregiver.id, {
+                                onError: (err) => Alert.alert('Could not cancel invitation', err.message),
+                              });
+                            } },
+                          ],
+                        )}
+                      >
+                        {isCancelling ? <ActivityIndicator size="small" color={colors.brand[600]} /> : (
+                          <Text style={styles.resendBtnText}>Cancel invitation</Text>
                         )}
                       </TouchableOpacity>
                     )}
@@ -265,18 +296,27 @@ export default function ContactsScreen() {
         )}
 
         {/* ── Invite someone ────────────────────────────────────────────────  */}
+        {countKnown && <Text style={styles.usageText}>
+          {caregiverCount} of {ACCOUNT_LIMITS.caregivers} caregivers
+        </Text>}
+        <Text style={styles.allowanceText}>You can add up to {ACCOUNT_LIMITS.caregivers} caregivers.</Text>
+        {atCapacity && <Text style={styles.limitText}>
+          You&apos;ve reached the limit of {ACCOUNT_LIMITS.caregivers} caregivers.
+        </Text>}
         <TouchableOpacity
-          style={styles.inviteBtn}
+          style={[styles.inviteBtn, (!countKnown || isFetching || atCapacity) && styles.inviteBtnDisabled]}
           activeOpacity={0.85}
           accessibilityLabel="Invite someone to your circle"
           accessibilityRole="button"
-          onPress={() => router.push('/(onboarding)/caregiver')}
+          accessibilityState={{ disabled: !countKnown || isFetching || atCapacity }}
+          disabled={!countKnown || isFetching || atCapacity}
+          onPress={() => router.push('/invite-caregiver')}
         >
           <Ionicons name="add" size={20} color={colors.brand[800]} />
           <Text style={styles.inviteBtnText}>Invite someone</Text>
         </TouchableOpacity>
 
-        {/* ── Welfare check & tier info ────────────────────────────────────── */}
+        {/* ── Welfare check ──────────────────────────────────────────────── */}
         <View style={styles.welfareNoticeBlock}>
           <View style={styles.welfareCard}>
             <Ionicons name="heart-outline" size={20} color={colors.brand[600]} style={styles.welfareIcon} />
@@ -284,9 +324,6 @@ export default function ContactsScreen() {
               Your circle receives welfare-check requests when your safety plan escalates—not a daily stream of notifications.
             </Text>
           </View>
-          <Text style={styles.tierNote}>
-            Free includes 1 caregiver. You can explore a larger circle with membership.
-          </Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -470,11 +507,15 @@ const styles = StyleSheet.create({
     paddingVertical: spacing[5],
     ...shadows.subtle,
   },
+  inviteBtnDisabled: { opacity: 0.5 },
   inviteBtnText: {
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
     color: colors.brand[800],
   },
+  usageText: { fontSize: fontSizes.sm, fontWeight: fontWeights.bold, color: colors.brand[700] },
+  allowanceText: { fontSize: fontSizes.sm, color: colors.grey[500] },
+  limitText: { fontSize: fontSizes.sm, color: colors.surface.dangerText, lineHeight: 20 },
 
   // Welfare notice & Tier info
   welfareNoticeBlock: {
@@ -500,11 +541,5 @@ const styles = StyleSheet.create({
     color: colors.brand[900],
     lineHeight: 20,
     fontWeight: fontWeights.medium,
-  },
-  tierNote: {
-    fontSize: fontSizes.sm,
-    color: colors.grey[500],
-    lineHeight: 20,
-    paddingHorizontal: spacing[1],
   },
 });

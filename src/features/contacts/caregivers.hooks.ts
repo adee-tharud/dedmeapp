@@ -16,8 +16,10 @@ import {
   acceptCaregiverInvite,
   getCaregiverWatch,
   sendCaregiverInvite,
+  cancelCaregiverInvite,
 } from './caregivers.service';
 import type { SaveCaregiverInput } from './caregivers.service';
+import { AccountLimitError } from '@/features/limits/account-limits';
 
 // ── Query key namespace ───────────────────────────────────────────────────────
 
@@ -33,12 +35,12 @@ export const caregiverKeys = {
  * Fetches all caregivers for the current user (monitored-person view).
  * Used on: Circle / Contacts tab.
  */
-export function useCaregivers(userId: string) {
+export function useCaregivers(userId: string, staleTime = 5 * 60 * 1000) {
   return useQuery({
     queryKey: caregiverKeys.byUser(userId),
     queryFn: () => getCaregivers(userId),
     enabled: !!userId,
-    staleTime: 5 * 60 * 1000,
+    staleTime,
   });
 }
 
@@ -61,15 +63,39 @@ export function useCaregiverWatch(userId: string, enabled = true) {
 
 /**
  * Saves a new caregiver and invalidates the caregivers list.
- * Used on: (onboarding)/caregiver.tsx
+ * Used on: (onboarding)/caregiver.tsx and invite-caregiver.tsx
  */
 export function useSaveCaregiver(userId: string) {
   const qc = useQueryClient();
 
   return useMutation({
     mutationFn: (input: SaveCaregiverInput) => saveCaregiver(input),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) });
+    onError: (error) => {
+      if (error instanceof AccountLimitError) {
+        void qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) });
+      }
+    },
+    onSuccess: (saved) => {
+      qc.setQueryData<Awaited<ReturnType<typeof getCaregivers>>>(caregiverKeys.byUser(userId), previous => [
+        ...(previous ?? []).filter(caregiver => caregiver.id !== saved.id), saved,
+      ]);
+      void qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) });
+    },
+  });
+}
+
+/** Pending invitations can be cancelled by their owner without changing accepted links. */
+export function useCancelCaregiverInvite(userId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (caregiverId: string) => cancelCaregiverInvite(caregiverId, userId),
+    onSuccess: (_, caregiverId) => {
+      qc.setQueryData<Awaited<ReturnType<typeof getCaregivers>>>(caregiverKeys.byUser(userId), previous =>
+        previous?.filter(caregiver => caregiver.id !== caregiverId));
+      void qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) });
+    },
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) });
     },
   });
 }

@@ -34,11 +34,11 @@ function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; col
   );
 }
 
-// ── Step bar (5 pills matching the reference) ─────────────────────────────────
+// ── Step bar ────────────────────────────────────────────────────────────────
 function StepBar() {
   return (
     <View style={stepStyles.row}>
-      {[0, 1, 2, 3, 4].map((i) => (
+      {[0, 1, 2, 3].map((i) => (
         <View
           key={i}
           style={[stepStyles.pill, i === 0 ? stepStyles.active : stepStyles.inactive]}
@@ -147,7 +147,7 @@ export default function SignUpScreen() {
           <View style={styles.stepHeader}>
             <View style={styles.stepMeta}>
               <Text style={styles.stepLabel}>
-                <Text style={styles.stepNumber}>01 / 05</Text>
+                <Text style={styles.stepNumber}>01 / 04</Text>
                 {'  ·  YOUR ACCOUNT'}
               </Text>
               <Text style={styles.stepSignUp}>Sign up</Text>
