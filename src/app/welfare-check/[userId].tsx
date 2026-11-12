@@ -92,7 +92,7 @@ export default function WelfareCheckScreen() {
     const confirmTitle   = decision === 'person_okay' ? 'Confirm they\'re safe' : 'Confirm emergency';
     const confirmMessage = decision === 'person_okay'
       ? 'This records your safety confirmation. Delivery is cancelled only if every caregiver confirms they are safe. Only confirm if you have personally verified this.'
-      : 'This will trigger immediate delivery of their emergency messages to their designated contacts.';
+      : 'This allows delivery of their emergency messages to their designated contacts. Messages with an extra 48-hour wait will keep that delay.';
 
     Alert.alert(confirmTitle, confirmMessage, [
       { text: 'Cancel', style: 'cancel' },

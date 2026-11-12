@@ -12,6 +12,7 @@ import { supabase } from '@/lib/supabase';
 import type { Database } from '@/types/database';
 import { getAccountLimitError } from '@/features/limits/account-limits';
 import { encryptBody, decryptBody, isEncrypted } from './messages.crypto';
+import type { SendTiming } from './messages.timing';
 
 type MessageRow    = Database['public']['Tables']['messages']['Row'];
 type MessageInsert = Database['public']['Tables']['messages']['Insert'];
@@ -35,7 +36,7 @@ export interface CreateMessageInput {
   recipientEmail:  string;
   recipientPhone?: string;
   body:            string;       // plaintext — encrypted before hitting the network
-  timingType?:     string;
+  timingType?:     SendTiming;
 }
 
 export interface UpdateMessageInput {
@@ -43,7 +44,7 @@ export interface UpdateMessageInput {
   recipientEmail?: string;
   recipientPhone?: string;
   body?:           string;       // plaintext — encrypted before hitting the network
-  timingType?:     string;
+  timingType?:     SendTiming;
   status?:         'draft' | 'active';
 }
 

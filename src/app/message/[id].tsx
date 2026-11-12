@@ -31,6 +31,7 @@ import { useMessage, useActivateMessage, useDeleteMessage } from '@/features/mes
 import { avatarInitial, formatRelativeDate } from '@/utils';
 import { Button } from '@/components/ui/Button';
 import { BackButton } from '@/components/common';
+import { messageTimingDescription, messageTimingLabel } from '@/features/messages/messages.timing';
 
 // ── Status configurations ─────────────────────────────────────────────────────
 
@@ -202,12 +203,8 @@ export default function MessageDetailScreen() {
 
   const status = STATUS_CONFIG[message.status] ?? STATUS_CONFIG.draft;
   const isFailedDecryption = message.body === '[Message could not be decrypted]';
-  const timingDescription =
-    message.timing_type === 'full_plan'
-      ? 'Delivered after the full check-in plan expires.'
-      : message.timing_type === 'wait_longer'
-        ? 'Delivered after an extended waiting period.'
-        : 'Delivered upon emergency escalation.';
+  const delayHours = message.delivery_delay_hours ?? 0;
+  const timingDescription = messageTimingDescription(delayHours);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -261,7 +258,13 @@ export default function MessageDetailScreen() {
             <Ionicons name="time-outline" size={18} color={colors.brand[600]} />
             <Text style={styles.infoCardTitle}>Delivery Condition</Text>
           </View>
+          <Text style={styles.infoCardBody}>{messageTimingLabel(delayHours)}</Text>
           <Text style={styles.infoCardBody}>{timingDescription}</Text>
+          {message.status === 'active' && message.delivery_due_at && (
+            <Text style={styles.timestampText}>
+              Scheduled for {new Date(message.delivery_due_at).toLocaleString()}. Delivery is checked about every 15 minutes.
+            </Text>
+          )}
           <Text style={styles.timestampText}>
             {formatRelativeDate(message.updated_at)} • Created{' '}
             {new Date(message.created_at).toLocaleDateString('en-US', {

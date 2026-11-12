@@ -1,0 +1,7 @@
+simulation: message-delivery
+routing: path
+mocks:
+  - name: Resend delivery
+    routeKey: resend
+    origin: api.resend.com
+    path: postman/mocks/resend-delivery

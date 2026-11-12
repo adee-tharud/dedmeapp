@@ -44,6 +44,7 @@
     "lint": "expo lint",
     "test:limits": "node --test tests/account-limits.test.mjs",
     "test:onboarding": "node --test tests/member-setup.test.mjs",
+    "test:messages": "node --test tests/message-delivery.test.mjs",
     "test:limits:db": "python3 scripts/test-account-limits.py",
     "generate:keys": "node scripts/generate-escrow-keys.js"
   },
