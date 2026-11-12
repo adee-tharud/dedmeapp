@@ -180,9 +180,6 @@ export default function SettingsScreen() {
               {displayEmail}
             </Text>
           </View>
-          <View style={styles.profileBadge}>
-            <Text style={styles.profileBadgeText}>Yearly</Text>
-          </View>
           <Ionicons name="chevron-forward" size={16} color={colors.grey[300]} />
         </TouchableOpacity>
 
@@ -232,15 +229,6 @@ export default function SettingsScreen() {
         <SectionGroup
           title="Account"
           rows={[
-            {
-              type: 'link',
-              icon: 'card-outline',
-              iconColor: colors.brand[600],
-              iconBg: colors.brand[100],
-              label: 'Subscription & billing',
-              sublabel: 'Yearly · Renews Jan 2026',
-              onPress: () => {},
-            },
             {
               type: 'link',
               icon: 'document-text-outline',
@@ -414,19 +402,6 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.sm,
     color: colors.grey[500],
   },
-  profileBadge: {
-    flexShrink: 0,
-    backgroundColor: colors.brand[100],
-    borderRadius: radii.full,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[1],
-  },
-  profileBadgeText: {
-    fontSize: 11,
-    fontWeight: fontWeights.bold,
-    color: colors.brand[700],
-  },
-
   // Section group
   group: { gap: spacing[2] },
   groupTitle: {

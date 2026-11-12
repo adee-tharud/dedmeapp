@@ -13,12 +13,18 @@ import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 
 export type FeatureWalkthroughStep = 'one-tap' | 'silent-protection' | 'gentle-grace' | 'trusted-circle' | 'secure-vault';
 
-interface FeatureWalkthroughProps {
+type FeatureWalkthroughProps = {
   step: FeatureWalkthroughStep;
-  onBack: () => void;
   onNext: () => void;
+} & ({
+  variant?: 'onboarding';
+  onBack: () => void;
   onSkip: () => void;
-}
+} | {
+  variant: 'in-app';
+  onBack?: never;
+  onSkip?: never;
+});
 
 const STORIES: Record<FeatureWalkthroughStep, {
   Hero: React.ComponentType<SvgProps>;
@@ -30,7 +36,7 @@ const STORIES: Record<FeatureWalkthroughStep, {
 }> = {
   'one-tap': {
     Hero: OneTapHero,
-    eyebrow: '01 / 05   ·   ONE TAP A DAY',
+    eyebrow: 'ONE TAP A DAY',
     title: 'A small tap.\nThen, on with your day.',
     description: 'Open pear tap and tap “I’m okay.” That’s your daily check-in, done in a moment, at a time that works for you.',
     footer: 'You choose your daily check-in time.',
@@ -38,7 +44,7 @@ const STORIES: Record<FeatureWalkthroughStep, {
   },
   'silent-protection': {
     Hero: SilentProtectionHero,
-    eyebrow: '02 / 05   ·   SILENT PROTECTION',
+    eyebrow: 'SILENT PROTECTION',
     title: 'Quiet by default.\nPrivate by design.',
     description: 'When you check in, pear tap stays quiet. No routine alerts or check-in messages are sent to your circle. Your day is yours.',
     footer: 'Reassurance doesn’t have to interrupt.',
@@ -46,7 +52,7 @@ const STORIES: Record<FeatureWalkthroughStep, {
   },
   'gentle-grace': {
     Hero: GentleGraceHero,
-    eyebrow: '03 / 05   ·   SMART ESCALATION',
+    eyebrow: 'SMART ESCALATION',
     title: 'A little extra time.\nA gentle nudge.',
     description: 'Miss your scheduled check-in? A gentle grace period begins, with friendly reminders and time to respond before anyone is alerted.',
     footer: 'A missed check-in is not an immediate alert.',
@@ -54,7 +60,7 @@ const STORIES: Record<FeatureWalkthroughStep, {
   },
   'trusted-circle': {
     Hero: TrustedCircleHero,
-    eyebrow: '04 / 05   ·   TRUSTED CIRCLE ALERT',
+    eyebrow: 'TRUSTED CIRCLE ALERT',
     title: 'Your people,\nonly when needed.',
     description: 'If your grace period ends with no response, pear tap alerts the loved ones or caregivers you choose, so they can reach out and help.',
     footer: 'You decide who’s in your trusted circle.',
@@ -62,7 +68,7 @@ const STORIES: Record<FeatureWalkthroughStep, {
   },
   'secure-vault': {
     Hero: SecureVaultHero,
-    eyebrow: '05 / 05   ·   SECURE VAULT DELIVERY',
+    eyebrow: 'SECURE VAULT DELIVERY',
     title: 'Private notes.\nShared with purpose.',
     description: 'Your vault is end-to-end encrypted on your device. Notes and vital information go to chosen recipients only if the full escalation plan triggers.',
     footer: 'pear tap doesn’t replace emergency services. In an emergency, call your local emergency number.',
@@ -81,22 +87,25 @@ function PearMark() {
   );
 }
 
-export function FeatureWalkthrough({ step, onBack, onNext, onSkip }: FeatureWalkthroughProps) {
+export function FeatureWalkthrough({ step, variant = 'onboarding', onBack, onNext, onSkip }: FeatureWalkthroughProps) {
   const story = STORIES[step];
   const stepIndex = Object.keys(STORIES).indexOf(step);
+  const isOnboarding = variant === 'onboarding';
   const Hero = story.Hero;
 
   return (
     <View style={styles.screen}>
       <View style={styles.header}>
-        <BackButton onPress={onBack} style={styles.backButton} />
+        {isOnboarding && onBack && <BackButton onPress={onBack} style={styles.backButton} />}
         <View style={styles.brand} accessibilityLabel="pear tap">
           <PearMark />
           <Text style={styles.brandText}>pear tap</Text>
         </View>
-        <TouchableOpacity onPress={onSkip} style={styles.skipButton} accessibilityRole="button" accessibilityLabel="Skip introduction">
-          <Text style={styles.skipText}>Skip</Text>
-        </TouchableOpacity>
+        {isOnboarding && (
+          <TouchableOpacity onPress={onSkip} style={styles.skipButton} accessibilityRole="button" accessibilityLabel="Skip introduction">
+            <Text style={styles.skipText}>Skip</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <View style={styles.heroFrame}>
@@ -104,19 +113,24 @@ export function FeatureWalkthrough({ step, onBack, onNext, onSkip }: FeatureWalk
       </View>
 
       <View style={styles.copy}>
-        <Text style={styles.eyebrow}>{story.eyebrow}</Text>
+        <Text style={styles.eyebrow}>
+          {isOnboarding && `${String(stepIndex + 1).padStart(2, '0')} / 05   ·   `}
+          {story.eyebrow}
+        </Text>
         <Text style={styles.title}>{story.title}</Text>
         <Text style={styles.description}>{story.description}</Text>
       </View>
 
       <View style={styles.bottomContent}>
-        <View style={styles.progress} accessibilityLabel={`Step ${stepIndex + 1} of 5`}>
-          {Object.keys(STORIES).map((key, index) => (
-            <View key={key} style={[styles.progressDot, index === stepIndex && styles.progressDotActive]} />
-          ))}
-        </View>
+        {isOnboarding && (
+          <View style={styles.progress} accessibilityLabel={`Step ${stepIndex + 1} of 5`}>
+            {Object.keys(STORIES).map((key, index) => (
+              <View key={key} style={[styles.progressDot, index === stepIndex && styles.progressDotActive]} />
+            ))}
+          </View>
+        )}
         <Button
-          label={story.nextLabel}
+          label={isOnboarding ? story.nextLabel : 'Write a message'}
           onPress={onNext}
           rightIcon={<Ionicons name="arrow-forward" size={20} color={colors.white} />}
           style={styles.nextButton}

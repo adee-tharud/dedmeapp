@@ -1,0 +1,2 @@
+# Isolated PostgreSQL integration-test driver; not an application dependency.
+psycopg[binary]==3.2.13

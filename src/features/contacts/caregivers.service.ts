@@ -12,6 +12,7 @@
  */
 import { supabase } from '@/lib/supabase';
 import type { Database } from '@/types/database';
+import { getAccountLimitError } from '@/features/limits/account-limits';
 
 type CaregiverInsert = Database['public']['Tables']['caregivers']['Insert'];
 type CaregiverRow    = Database['public']['Tables']['caregivers']['Row'];
@@ -119,7 +120,7 @@ export async function saveCaregiver(input: SaveCaregiverInput): Promise<Caregive
     .select()
     .single();
 
-  if (error) throw error;
+  if (error) throw getAccountLimitError(error) ?? error;
   const caregiver = data as CaregiverRow;
 
   // Best-effort automatic email dispatch right after creation
@@ -146,6 +147,22 @@ export async function getCaregivers(userId: string): Promise<CaregiverRow[]> {
 
   if (error) throw error;
   return data ?? [];
+}
+
+/** Release a slot only while the owner's invitation remains pending. */
+export async function cancelCaregiverInvite(caregiverId: string, userId: string): Promise<void> {
+  const { data, error } = await supabase
+    .from('caregivers')
+    .delete()
+    .eq('id', caregiverId)
+    .eq('user_id', userId)
+    .eq('status', 'pending')
+    .select('id');
+
+  if (error) throw error;
+  if (!data?.length) {
+    throw new Error('This invitation is no longer pending. Refresh your circle and try again.');
+  }
 }
 
 // ── Caregiver side ────────────────────────────────────────────────────────────

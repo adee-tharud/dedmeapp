@@ -10,6 +10,7 @@
  */
 import { supabase } from '@/lib/supabase';
 import type { Database } from '@/types/database';
+import { getAccountLimitError } from '@/features/limits/account-limits';
 import { encryptBody, decryptBody, isEncrypted } from './messages.crypto';
 
 type MessageRow    = Database['public']['Tables']['messages']['Row'];
@@ -19,6 +20,7 @@ type MessageInsert = Database['public']['Tables']['messages']['Insert'];
 export const messageKeys = {
   all:    ['messages'] as const,
   byUser: (userId: string) => [...messageKeys.all, userId] as const,
+  count:  (userId: string) => [...messageKeys.all, 'count', userId] as const,
   detail: (id: string)     => [...messageKeys.all, 'detail', id] as const,
 };
 
@@ -46,6 +48,18 @@ export interface UpdateMessageInput {
 }
 
 // ── Queries ───────────────────────────────────────────────────────────────────
+
+/** Count all stored statuses without fetching or decrypting message bodies. */
+export async function countStoredMessages(userId: string): Promise<number> {
+  const { count, error } = await supabase
+    .from('messages')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userId);
+
+  if (error) throw error;
+  if (count === null) throw new Error('Could not check your message allowance. Please try again.');
+  return count;
+}
 
 /**
  * Fetch all messages for the authenticated user, decrypted.
@@ -131,7 +145,7 @@ export async function createMessage(input: CreateMessageInput): Promise<Decrypte
     .select()
     .single();
 
-  if (error) throw error;
+  if (error) throw getAccountLimitError(error) ?? error;
   // Return with decrypted body so callers don't have to decrypt again
   return { ...(data as MessageRow), body: input.body };
 }

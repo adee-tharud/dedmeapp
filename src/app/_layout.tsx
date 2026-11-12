@@ -18,6 +18,7 @@ import { AuthProvider, useAuth } from '@/features/auth/AuthContext';
 import { queryClient } from '@/lib/queryClient';
 import { useRegisterPushToken } from '@/features/notifications';
 import { shouldShowReminderGuide } from '@/features/settings/settings-guide.service';
+import { canStartReminderGuide, getAuthRedirect } from '@/features/auth/navigation.utils';
 
 // Prevent native splash screen from hiding until auth hydration completes
 SplashScreen.preventAutoHideAsync().catch(() => {
@@ -75,6 +76,7 @@ function useNotificationObserver(isAuthenticated: boolean) {
 function RootNavigator() {
   const { session, isLoading, onboardingStatus, hasRegistered, userRole } = useAuth();
   const segments = useSegments();
+  const segment = segments[0];
   const router = useRouter();
   const guidedUserId = useRef<string | null>(null);
 
@@ -87,16 +89,19 @@ function RootNavigator() {
   // the safety plan personal. Caregiver-only accounts have no check-in cadence.
   useEffect(() => {
     const userId = session?.user?.id;
-    if (!userId || onboardingStatus !== 'complete' || userRole !== 'user' || guidedUserId.current === userId) {
+    if (!userId || guidedUserId.current === userId || !canStartReminderGuide({
+      authenticated: Boolean(session), isLoading, onboardingStatus, userRole, segment,
+    })) {
       return;
     }
 
-    guidedUserId.current = userId;
     let cancelled = false;
 
     void shouldShowReminderGuide(userId)
       .then(shouldShow => {
-        if (!cancelled && shouldShow) {
+        if (cancelled) return;
+        guidedUserId.current = userId;
+        if (shouldShow) {
           router.push({ pathname: '/settings/rhythm', params: { tour: '1', welcome: '1' } });
         }
       })
@@ -105,37 +110,15 @@ function RootNavigator() {
     return () => {
       cancelled = true;
     };
-  }, [onboardingStatus, router, session?.user?.id, userRole]);
+  }, [isLoading, onboardingStatus, router, segment, session, userRole]);
 
   useEffect(() => {
     if (isLoading || (session && (onboardingStatus === null || userRole === null))) return;
 
-    const inProtectedRoute =
-      segments[0] === '(tabs)' ||
-      segments[0] === 'message' ||
-      segments[0] === '(onboarding)' ||
-      segments[0] === 'welfare-check' ||
-      segments[0] === 'settings' ||
-      segments[0] === 'safety-plan';
-    const inWelcomeRoute = !segments[0] || segments[0] === 'index';
-    const inAuthRoute = segments[0] === '(auth)';
-    const inOnboardingRoute = segments[0] === '(onboarding)';
-
-    if (!session && inProtectedRoute) {
-      // Signed-out or expired session user trying to access protected route → send to auth
-      router.replace(hasRegistered ? '/(auth)/sign-in' : '/(auth)/');
-    } else if (session && onboardingStatus === 'incomplete' && !inOnboardingRoute) {
-      // A session authenticates identity only. Required PearTap setup is
-      // server-tracked and must finish before protected app features open.
-      router.replace('/(onboarding)/role-select');
-    } else if (session && onboardingStatus === 'complete' && (inWelcomeRoute || inAuthRoute || inOnboardingRoute)) {
-      // Returning users with complete server-verified setup go to their home.
-      const target = userRole === 'caregiver' ? '/(tabs)/caregiver-home' : '/(tabs)';
-      router.replace(target);
-    } else if (!session && inWelcomeRoute && hasRegistered) {
-      // Already registered user returning signed out → bypass welcome, go directly to sign-in
-      router.replace('/(auth)/sign-in');
-    }
+    const destination = getAuthRedirect({
+      authenticated: Boolean(session), isLoading, onboardingStatus, userRole, hasRegistered, segment,
+    });
+    if (destination) router.replace(destination);
 
     // Dismiss the splash screen after the destination route has mounted and rendered
     const timer = setTimeout(() => {
@@ -143,7 +126,7 @@ function RootNavigator() {
     }, 60);
 
     return () => clearTimeout(timer);
-  }, [session, isLoading, onboardingStatus, hasRegistered, userRole, segments, router]);
+  }, [session, isLoading, onboardingStatus, hasRegistered, userRole, segment, router]);
 
   return (
     <>
@@ -160,6 +143,7 @@ function RootNavigator() {
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(onboarding)" />
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="invite-caregiver" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings/rhythm" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="safety-plan" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="welfare-check/[userId]" options={{ animation: 'slide_from_right' }} />

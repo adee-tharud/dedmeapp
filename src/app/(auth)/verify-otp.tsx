@@ -112,13 +112,13 @@ const illustrationStyles = StyleSheet.create({
 
 // ── Step bar ──────────────────────────────────────────────────────────────────
 function StepBar({ isPasswordRecovery }: { isPasswordRecovery: boolean }) {
-  const total = isPasswordRecovery ? 2 : 5;
+  const total = isPasswordRecovery ? 2 : 4;
   return (
     <View style={stepStyles.row}>
       {Array.from({ length: total }).map((_, i) => (
         <View
           key={i}
-          style={[stepStyles.pill, i <= 1 ? stepStyles.active : stepStyles.inactive]}
+          style={[stepStyles.pill, i <= (isPasswordRecovery ? 0 : 1) ? stepStyles.active : stepStyles.inactive]}
         />
       ))}
     </View>
@@ -370,10 +370,10 @@ export default function VerifyOtpScreen() {
           <View style={styles.stepHeader}>
             <View style={styles.stepMeta}>
               <Text style={styles.stepLabel}>
-                <Text style={styles.stepNumber}>02 / 05</Text>
-                {'  ·  VERIFY EMAIL'}
+                <Text style={styles.stepNumber}>{isPasswordRecovery ? '01 / 02' : '02 / 04'}</Text>
+                {isPasswordRecovery ? '  ·  VERIFY CODE' : '  ·  VERIFY EMAIL'}
               </Text>
-              <Text style={styles.stepRight}>Sign up</Text>
+              <Text style={styles.stepRight}>{isPasswordRecovery ? 'Password reset' : 'Sign up'}</Text>
             </View>
             <StepBar isPasswordRecovery={isPasswordRecovery} />
           </View>

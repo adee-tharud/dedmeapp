@@ -68,7 +68,7 @@ function HandsIcon({ color = colors.brand[600] }: { color?: string }) {
 function StepBar() {
   return (
     <View style={stepStyles.row}>
-      {[0, 1, 2, 3, 4].map((i) => (
+      {[0, 1, 2, 3].map((i) => (
         <View
           key={i}
           style={[stepStyles.pill, i <= 2 ? stepStyles.active : stepStyles.inactive]}
@@ -146,7 +146,7 @@ export default function RoleSelectScreen() {
         <View style={styles.stepHeader}>
           <View style={styles.stepMeta}>
             <Text style={styles.stepLabel}>
-              <Text style={styles.stepNumber}>03 / 05</Text>
+              <Text style={styles.stepNumber}>03 / 04</Text>
               {'  ·  YOUR ROLE'}
             </Text>
             <Text style={styles.stepRight}>Sign up</Text>

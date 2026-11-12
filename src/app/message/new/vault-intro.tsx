@@ -11,9 +11,8 @@ export default function VaultIntroScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.grey[50] }} edges={['top', 'bottom']}>
       <FeatureWalkthrough
         step="secure-vault"
-        onBack={() => router.back()}
+        variant="in-app"
         onNext={beginMessage}
-        onSkip={beginMessage}
       />
     </SafeAreaView>
   );
