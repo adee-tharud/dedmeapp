@@ -1,0 +1,33 @@
+// Local-only stand-in for the existing POST /emails integration.
+// Contract: https://resend.com/docs/api-reference/emails/send-email
+// Idempotency: https://resend.com/docs/dashboard/emails/idempotency-keys
+const http = require('http');
+const { randomUUID } = require('crypto');
+
+http.createServer(async (req, res) => {
+  const send = (status, body) => {
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  const state = await pm.state.get('resend-delivery.requests') || [];
+  const emails = await pm.state.get('resend-delivery.emails') || {};
+  if (req.method === 'GET' && req.url === '/__test/stats') {
+    return send(200, { requests: state, uniqueEmails: Object.keys(emails).length });
+  }
+  if (req.method !== 'POST' || req.url !== '/emails') return send(501, { message: 'Endpoint not modeled' });
+  const body = req.body;
+  const key = req.headers['idempotency-key'];
+  if (!body?.from || !body?.to?.length || !body?.subject || !body?.html || !key) {
+    return send(422, { name: 'validation_error', message: 'Missing send-email fields or test idempotency key' });
+  }
+  const failure = req.headers['x-test-provider-failure'] === 'true';
+  state.push({ key, failure });
+  await pm.state.set('resend-delivery.requests', state);
+  if (failure) return send(500, { name: 'application_error', message: 'Synthetic provider failure' });
+  if (emails[key] && emails[key].body !== JSON.stringify(body)) {
+    return send(409, { name: 'invalid_idempotent_request', message: 'Payload changed for this key' });
+  }
+  emails[key] ||= { id: randomUUID(), body: JSON.stringify(body) };
+  await pm.state.set('resend-delivery.emails', emails);
+  return send(200, { id: emails[key].id });
+}).listen(process.env.PORT || 4500, '127.0.0.1');

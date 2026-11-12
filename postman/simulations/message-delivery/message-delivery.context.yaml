@@ -1,0 +1,23 @@
+purpose:
+  stands_in_for: Resend POST /emails, using synthetic recipients and a local idempotency store.
+  unblocks: Verification of the real Stage 3 worker's fixed 48-hour scheduling and failure recovery without sending email.
+assumptions:
+  - id: sender-reuses-idempotency-key
+    status: supported
+    claim: In the tested mixed-timing provider-500 scenario, the worker retries the delayed message using the same idempotency key and sends no extra message on a terminal retry.
+    reason: The actual worker and Supabase client ran against PostgreSQL and the local provider stand-in; the stand-in recorded three send attempts for two unique messages.
+    verification: On 2026-11-12, the nine message-delivery tests passed, including the HTTP integration case. The simulation intercepted all six provider/control requests with zero passthrough. A 500 left the delayed message active; retry sent it with the same key. This is local evidence only.
+    source: tests/message-delivery.test.mjs; postman/mocks/resend-delivery/default.js; supabase/functions/check-missed-checkins/index.ts
+    updated_at: "2026-11-12"
+  - id: resend-idempotency-window
+    status: supported
+    claim: Resend documents deduplication for repeated send requests with the same key for 24 hours.
+    reason: The provider's published contract supports the worker's existing 23-hour automatic-recovery window. The stand-in does not independently prove provider behavior or model expiry.
+    verification: Read the official Resend idempotency documentation on 2026-11-12. No live provider calls were made. Crash recovery after ambiguous provider acceptance and real retention expiry were not exercised.
+    source: https://resend.com/docs/dashboard/emails/idempotency-keys
+    updated_at: "2026-11-12"
+fingerprints:
+  - id: fixed-48-hour-local
+    date: "2026-11-12"
+    commit: "9c5254011b578597b22ba8d1d0d15ea9fcfb442e (working tree with fixed-delay changes)"
+    cli: "1.87.0"

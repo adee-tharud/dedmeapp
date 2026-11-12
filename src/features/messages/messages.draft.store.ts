@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
-export type SendTiming = 'full_plan' | 'longer_wait';
+import type { SendTiming } from './messages.timing';
+export type { SendTiming } from './messages.timing';
 
 export interface MessageDraft {
   recipientName: string;

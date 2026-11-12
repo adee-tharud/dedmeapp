@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/Button';
 import { BackButton } from '@/components/common';
 import { useDraftStore } from '@/features/messages';
 import { useSaveAndActivateMessage } from '@/features/messages/useSaveAndActivateMessage';
+import { messageTimingDescription, messageTimingLabel } from '@/features/messages/messages.timing';
 import { useAuth } from '@/features/auth/AuthContext';
 import { ACCOUNT_LIMITS, AccountLimitError } from '@/features/limits/account-limits';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
@@ -61,8 +62,8 @@ export default function Step4Screen() {
       ? 'Activating your message…'
       : 'Confirming activation…';
 
-  const timingLabel =
-    timing === 'full_plan' ? 'After the full check-in plan' : 'After a longer wait';
+  const delayHours = timing === 'longer_wait' ? 48 : 0;
+  const timingLabel = messageTimingLabel(delayHours);
 
   const bodyPreview =
     body.length > 60 ? `"${body.slice(0, 60)}…"` : `"${body}"`;
@@ -127,6 +128,7 @@ export default function Step4Screen() {
           <ReviewRow
             sectionLabel="SEND TIMING"
             value={timingLabel}
+            subValue={messageTimingDescription(delayHours)}
             onEdit={() => router.push('/message/new/step-3')}
             disabled={editingLocked}
           />

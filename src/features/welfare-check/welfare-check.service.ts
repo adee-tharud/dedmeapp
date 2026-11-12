@@ -122,7 +122,8 @@ export async function getPendingWelfareCheck(
  *
  * Records one immutable caregiver decision. The Edge Function reads all
  * decisions on its next cron tick (within 15 min): any emergency response
- * delivers messages, while only unanimous safe responses resolve the event.
+ * allows delivery using each message’s delay, while only unanimous safe
+ * responses resolve the event.
  */
 export async function submitWelfareCheck(
   caregiverUserId: string,

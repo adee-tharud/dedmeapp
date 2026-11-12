@@ -124,6 +124,9 @@ export interface Database {
           recipient_phone: string | null;
           body: string;
           timing_type: string;
+          delivery_delay_hours: 0 | 48;
+          delivery_due_at: string | null;
+          delivery_escalation_event_id: string | null;
           status: 'draft' | 'active' | 'sending' | 'sent';
           /** Set only while the service-role delivery worker owns a send attempt. */
           delivery_started_at: string | null;
@@ -142,6 +145,9 @@ export interface Database {
           recipient_phone?: string | null;
           body: string;
           timing_type?: string;
+          delivery_delay_hours?: never;
+          delivery_due_at?: never;
+          delivery_escalation_event_id?: never;
           status?: 'draft' | 'active';
           delivery_started_at?: never;
           delivery_idempotency_key?: never;
@@ -157,6 +163,9 @@ export interface Database {
           recipient_phone?: string | null;
           body?: string;
           timing_type?: string;
+          delivery_delay_hours?: never;
+          delivery_due_at?: never;
+          delivery_escalation_event_id?: never;
           status?: 'draft' | 'active' | 'sending' | 'sent';
           delivery_started_at?: string | null;
           delivery_idempotency_key?: string;

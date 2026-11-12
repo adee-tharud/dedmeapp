@@ -38,7 +38,7 @@ export default function SafetyPlanScreen() {
     {
       label: 'IF A RESPONSE IS NEEDED',
       title: 'Message-release decision',
-      description: 'A caregiver’s “They need help” response releases messages. With no response, release follows the 36-hour caregiver decision window.',
+      description: 'An emergency response or the 36-hour caregiver decision window allows delivery. Each message can wait an extra 48 hours. A check-in or caregiver safety resolution cancels pending sends.',
     },
   ];
 

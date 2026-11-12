@@ -12,9 +12,10 @@
  *  6. Stage 3 – Push all accepted caregivers (Gap 4) + create caregiver_confirmations rows.
  *               Messages are NOT delivered immediately — caregivers have 36 h to respond.
  *  7. processStage3Pending – On each subsequent cron tick:
- *       a. If any caregiver responded 'person_not_okay' → deliver messages now.
+ *       a. An emergency response or timeout schedules each active message.
+ *          Standard messages send now; longer-wait messages send 48 hours later.
  *       b. Only a unanimous 'person_okay' response resolves the escalation.
- *       c. The deadline expires before unanimous confirmation → auto-deliver messages.
+ *       c. The deadline expires before unanimous confirmation → schedule delivery.
  *  8. Return JSON summary { processed, escalated }.
  *
  * Security:
@@ -480,9 +481,9 @@ async function fireStage2(supabase: any, user: OverdueUser): Promise<void> {
  *
  * The actual message delivery is handled on the NEXT cron tick(s) by
  * processStage3Pending(), which reads the confirmation rows and decides:
- *   - any 'person_not_okay' → deliver now
+ *   - any 'person_not_okay' → schedule delivery with each message's delay
  *   - all expected caregivers confirm 'person_okay' → resolve, no delivery
- *   - deadline passed without unanimous confirmation → auto-deliver
+ *   - deadline passed without unanimous confirmation → schedule delivery
  *
  * Security note on push_tokens: service-role key bypasses RLS — required
  * for reading caregivers' tokens (knowledge base Gotcha #3).
@@ -591,9 +592,9 @@ async function fireStage3(
  * escalation_events row is 'stage_3' (confirmation gate open).
  *
  * Decision logic (checked in priority order):
- *   1. Any 'person_not_okay' response? → deliver messages + insert stage_3_delivered
+ *   1. Any 'person_not_okay' response? → process due messages
  *   2. Every caregiver said 'person_okay' → resolve + insert stage_3_resolved
- *   3. Deadline reached before unanimous confirmation → auto-deliver
+ *   3. Deadline reached before unanimous confirmation → process due messages
  *   4. Otherwise → still waiting; do nothing this tick.
  *
  * Returns true if a terminal action was taken (delivery or resolution).
@@ -669,6 +670,7 @@ async function processStage3Pending(
     const delivered = await deliverMessages(
       supabase,
       user,
+      stage3Event.id,
       resendApiKey,
       fromEmail,
       escrowSecretKey,
@@ -687,12 +689,12 @@ async function processStage3Pending(
     return await deliverClaimedMessages();
   }
 
-  // ── Priority 1: Any caregiver said NOT okay → deliver immediately ──────────
+  // ── Priority 1: Emergency response → process per-message schedules ─────────
   if (hasNotOkay) {
     const responder = rows.find(r => r.status === 'person_not_okay')!;
     console.log(
       `[check-missed-checkins] Caregiver ${responder.caregiver_user_id} confirmed NOT okay ` +
-      `for ${user.user_id} — delivering messages now.`,
+      `for ${user.user_id} — evaluating scheduled message delivery.`,
     );
     return await deliverClaimedMessages();
   }
@@ -708,33 +710,7 @@ async function processStage3Pending(
       `[check-missed-checkins] All caregivers confirmed OKAY for ${user.user_id}; resolving escalation.`,
     );
 
-    // Ensure check_ins has a record for today so the user is marked as checked in
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const { data: existingCi } = await supabase
-      .from('check_ins')
-      .select('id')
-      .eq('user_id', user.user_id)
-      .gte('checked_in_at', todayStart.toISOString())
-      .limit(1)
-      .maybeSingle();
-
-    if (!existingCi) {
-      const { error: checkInInsertError } = await supabase.from('check_ins').insert({
-        user_id: user.user_id,
-        checked_in_at: new Date().toISOString(),
-      });
-      if (checkInInsertError) {
-        console.error(
-          `[check-missed-checkins] Failed to reset check-in for ${user.user_id}:`,
-          checkInInsertError.message,
-        );
-        await completeOutcome('failed');
-        return false;
-      }
-      console.log(`[check-missed-checkins] Inserted check_in for ${user.user_id} upon resolution.`);
-    }
-
+    // The RPC records the safety check-in and terminal event atomically.
     return await completeOutcome('resolved');
   }
 
@@ -742,7 +718,7 @@ async function processStage3Pending(
   if (now >= deadline) {
     console.log(
       `[check-missed-checkins] 36-hour caregiver timeout reached for ${user.user_id} ` +
-      '— auto-delivering messages.',
+      '— evaluating scheduled message delivery.',
     );
     return await deliverClaimedMessages();
   }
@@ -759,7 +735,7 @@ async function processStage3Pending(
 // ── Message delivery (Gap 5) ──────────────────────────────────────────────────
 
 /**
- * Delivers all `status = 'active'` messages for the given user via Resend email.
+ * Delivers only due active messages for this Stage 3 event via Resend email.
  *
  * Each message is atomically claimed as `sending` before a provider request. It
  * carries a stable Resend idempotency key, so a worker that crashes after sending
@@ -772,6 +748,7 @@ async function deliverMessages(
   // deno-lint-ignore no-explicit-any
   supabase: any,
   user: OverdueUser,
+  escalationEventId: string,
   resendApiKey: string | null,
   fromEmail: string,
   escrowSecretKey: Uint8Array | null,
@@ -796,6 +773,7 @@ async function deliverMessages(
     .update({ status: 'active', delivery_started_at: null, updated_at: now })
     .eq('user_id', user.user_id)
     .eq('status', 'sending')
+    .eq('delivery_escalation_event_id', escalationEventId)
     .lt('delivery_started_at', reclaimBefore)
     .gt('delivery_started_at', idempotencyWindowStart);
 
@@ -816,7 +794,8 @@ async function deliverMessages(
     .from('messages')
     .select('id', { count: 'exact', head: true })
     .eq('user_id', user.user_id)
-    .eq('status', 'sending');
+    .eq('status', 'sending')
+    .eq('delivery_escalation_event_id', escalationEventId);
 
   if (inFlightError) {
     console.error(
@@ -838,7 +817,9 @@ async function deliverMessages(
     .from('messages')
     .select('id, recipient_name, recipient_email, body, sender_name, delivery_idempotency_key')
     .eq('user_id', user.user_id)
-    .eq('status', 'active');
+    .eq('status', 'active')
+    .eq('delivery_escalation_event_id', escalationEventId)
+    .lte('delivery_due_at', now);
 
   if (msgError) {
     console.error(
@@ -851,13 +832,11 @@ async function deliverMessages(
   let failedDeliveries = 0;
 
   for (const msg of messages ?? []) {
-    const claimedAt = new Date().toISOString();
     const { data: claimedMessage, error: claimError } = await supabase
-      .from('messages')
-      .update({ status: 'sending', delivery_started_at: claimedAt, updated_at: claimedAt })
-      .eq('id', msg.id)
-      .eq('status', 'active')
-      .select('id, recipient_name, recipient_email, body, sender_name, delivery_idempotency_key')
+      .rpc('claim_scheduled_message', {
+        p_escalation_event_id: escalationEventId,
+        p_message_id: msg.id,
+      })
       .maybeSingle();
 
     if (claimError) {
@@ -866,7 +845,7 @@ async function deliverMessages(
       continue;
     }
     if (!claimedMessage) {
-      // A different worker claimed it between our select and update.
+      // Another worker claimed it, or safety was confirmed since the fetch.
       continue;
     }
 

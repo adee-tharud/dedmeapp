@@ -14,6 +14,7 @@ import { Button } from '../../../components/ui/Button';
 import { BackButton } from '@/components/common';
 import { useDraftStore } from '@/features/messages';
 import type { SendTiming } from '@/features/messages';
+import { messageTimingDescription, messageTimingLabel } from '@/features/messages/messages.timing';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../../theme/tokens';
 
 const TIMING_OPTIONS: {
@@ -23,15 +24,13 @@ const TIMING_OPTIONS: {
 }[] = [
   {
     id: 'full_plan',
-    title: 'After my full check-in plan',
-    description:
-      'First we remind you, then ask your caregiver. This sends only if neither step confirms you\'re okay.',
+    title: messageTimingLabel(0),
+    description: 'First we remind you, then ask your caregivers. Sends after an emergency response or the 36-hour response window without a safety resolution.',
   },
   {
     id: 'longer_wait',
-    title: 'Choose a longer wait',
-    description:
-      'Add an extra 24 or 48 hours after your caregiver is contacted.',
+    title: messageTimingLabel(48),
+    description: messageTimingDescription(48),
   },
 ];
 
@@ -99,7 +98,7 @@ export default function Step3Screen() {
         <View style={styles.infoBanner}>
           <Ionicons name="notifications-outline" size={18} color={colors.brand[500]} />
           <Text style={styles.infoBannerText}>
-            You can edit or deactivate this message at any time before it is sent.
+            Checking in cancels a pending send. Otherwise, all your caregivers must confirm you’re okay.
           </Text>
         </View>
 
