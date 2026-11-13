@@ -1,0 +1,58 @@
+(node:5883) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/adeeshatharud/myworks/deadme/src/features/limits/account-limits.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /Users/adeeshatharud/myworks/deadme/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ the free launch allows two caregivers and two stored messages (0.580791ms)
+✔ maps a PostgREST caregivers conflict to a displayable Error (0.109292ms)
+✔ maps a PostgREST secretMessages conflict to a displayable Error (0.043708ms)
+✔ does not misclassify authorization, duplicate, network, or unrelated conflicts (0.056291ms)
+✔ removes permissive write drift, anonymous table access, and API truncate/trigger privileges (8.8855ms)
+✔ client cannot supply check-in identity/time, spam inserts, or write across accounts (6.403084ms)
+✔ database protects old direct worker claims as well as the RPC, including check-in cancellation (20.070125ms)
+✔ keeps first attempt across release/retry and stops claims past the provider window (9.855791ms)
+✔ acceptance is email-bound and does not disable an existing member monitoring plan (10.630083ms)
+✔ event and full caregiver roster are atomic; later joins do not alter its expected count (11.878959ms)
+✔ owner can revoke accepted caregiver atomically; stale reads/decisions and delivery are blocked (10.595292ms)
+✔ latest-per-member query survives large history, paginates, and excludes caregiver-only profiles (45.846917ms)
+(node:5885) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/adeeshatharud/myworks/deadme/src/features/auth/member-setup.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /Users/adeeshatharud/myworks/deadme/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ fresh setup saves before completing and verifying server state (0.692417ms)
+✔ reopened setup with one or two caregivers completes without another invitation (0.483667ms)
+✔ a fresh server read takes priority over a form left open on another device (0.061875ms)
+✔ a failed caregiver lookup cannot be interpreted as an empty circle (0.199667ms)
+✔ failed creation does not complete onboarding (0.079042ms)
+✔ a save committed with a lost response is recovered on the next attempt (0.077833ms)
+✔ a completion failure retries the completion without repeating the save (0.082583ms)
+✔ unconfirmed completion is an error and a retry reuses the saved caregiver (0.087125ms)
+✔ a verification exception propagates without losing the saved caregiver (0.091666ms)
+✔ missing details or a removed saved caregiver requires a caregiver before completion (0.154625ms)
+✔ completed registration and old setup URLs lead to the correct home (0.087791ms)
+✔ incomplete accounts stay in setup and cannot deep link into protected features (0.052417ms)
+✔ signed-out setup and feature links retain the sign-in/signup gate (0.04575ms)
+✔ navigation waits for auth hydration, role resolution, and onboarding status (0.028458ms)
+✔ returning users keep access to features without repeated setup redirects (0.023ms)
+✔ later caregiver invitations stay outside registration and keep role guards (0.025917ms)
+✔ the reminder guide waits for the member home transition and excludes caregivers (0.036417ms)
+(node:5886) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/adeeshatharud/myworks/deadme/src/features/messages/messages.timing.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /Users/adeeshatharud/myworks/deadme/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ legacy timing stays at zero; new selection derives only 0 or 48 on the server (19.628625ms)
+✔ 48-hour boundary: no early send; exact due time sends; retries preserve due time (23.497208ms)
+✔ no release before caregiver gate; emergency and no-caregiver paths also honor 48 hours (14.231708ms)
+✔ mixed timings remain open until the delayed message sends (8.794417ms)
+✔ a user check-in cancels waiting delivery and prevents stale worker claims (6.4865ms)
+✔ caregiver unanimity during the extra wait cancels; one of two safe responses does not (13.021125ms)
+✔ check-in after event claim still prevents the final message claim (6.588583ms)
+✔ timing copy describes the fixed delay and emergency behavior (0.136125ms)
+﹣ worker sends only due messages and retains the delayed message after provider failure (0.040333ms) # SKIP
+ℹ tests 38
+ℹ suites 0
+ℹ pass 37
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 1196.224

@@ -1,0 +1,15 @@
+{
+  "tests": 38,
+  "passed": 38,
+  "failed": 0,
+  "skipped": 0,
+  "provider_requests": 6,
+  "provider_mocked": 6,
+  "provider_passthrough": 0,
+  "application_lint": "passed",
+  "application_typecheck": "passed",
+  "backend_strict_typecheck": "passed",
+  "native_device_testing": false,
+  "production_account_mutation_tests": false,
+  "migration_sha256": "434ce0b164ba47eb324a1bbf44c2208af564f6afb8904697e00cc99f0e7c26f7"
+}

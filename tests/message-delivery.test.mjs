@@ -58,24 +58,32 @@ const legacyOwner = await user();
 const legacyMessage = await message(legacyOwner, 'longer_wait');
 await db.exec('RESET ROLE');
 await db.exec(await readFile(new URL(migrationName, migrationsDir), 'utf8'));
+for (const file of (await readdir(migrationsDir)).sort()) {
+  if (file > migrationName && file.endsWith('.sql')) await db.exec(await readFile(new URL(file, migrationsDir), 'utf8'));
+}
 
 async function fixture({ delays = ['longer_wait'], elapsed = '0 hours', caregivers = 1, emergency = false } = {}) {
   const owner = await user();
   const ids = [];
   for (const timing of delays) ids.push(await message(owner, timing));
-  await role();
-  const event = await scalar(`INSERT INTO escalation_events(user_id,stage,created_at)
-    VALUES ($1,'stage_3',now()-interval '36 hours'-$2::interval) RETURNING id`, [owner, elapsed]);
-  const confirmations = [];
+  const caregiverIds = [];
   for (let i = 0; i < caregivers; i++) {
     const caregiver = await user();
     await role();
     await sql(`INSERT INTO caregivers(user_id,name,email,status,caregiver_user_id)
       VALUES ($1,'Caregiver',$2,'accepted',$3)`, [owner, `${caregiver}@example.test`, caregiver]);
-    const id = await scalar(`INSERT INTO caregiver_confirmations(monitored_user_id,caregiver_user_id,
-      escalation_event_id,deadline_at,status,responded_at)
-      VALUES ($1,$2,$3,now()-$4::interval,$5,CASE WHEN $5='person_not_okay' THEN now()-$4::interval ELSE NULL END)
-      RETURNING id`, [owner, caregiver, event, elapsed, emergency && i === 0 ? 'person_not_okay' : 'pending']);
+    caregiverIds.push(caregiver);
+  }
+  await role();
+  const event = await scalar(`INSERT INTO escalation_events(user_id,stage,created_at)
+    VALUES ($1,'stage_3',now()-interval '36 hours'-$2::interval) RETURNING id`, [owner, elapsed]);
+  const confirmations = [];
+  for (let i = 0; i < caregiverIds.length; i++) {
+    const caregiver = caregiverIds[i];
+    const id = await scalar('SELECT id FROM caregiver_confirmations WHERE escalation_event_id=$1 AND caregiver_user_id=$2', [event, caregiver]);
+    if (emergency && i === 0) {
+      await sql("UPDATE caregiver_confirmations SET status='person_not_okay',responded_at=now()-$2::interval WHERE id=$1", [id, elapsed]);
+    }
     confirmations.push({ id, caregiver });
   }
   return { owner, ids, event, confirmations };
@@ -163,8 +171,8 @@ test('a user check-in cancels waiting delivery and prevents stale worker claims'
   assert.equal((await claimMessage(f)).length, 0);
   assert.equal(await scalar('SELECT delivery_due_at FROM messages WHERE id=$1', [f.ids[0]]), null);
   // A separate safety cycle gets a fresh schedule, never the cancelled due time.
-  f.event = await scalar("INSERT INTO escalation_events(user_id,stage) VALUES ($1,'stage_3') RETURNING id", [f.owner]);
   await sql('DELETE FROM caregivers WHERE user_id=$1', [f.owner]);
+  f.event = await scalar("INSERT INTO escalation_events(user_id,stage) VALUES ($1,'stage_3') RETURNING id", [f.owner]);
   assert.equal(await claim(f), false);
   assert.equal(await scalar('SELECT delivery_escalation_event_id FROM messages WHERE id=$1', [f.ids[0]]), f.event);
 });
@@ -257,8 +265,8 @@ test('worker sends only due messages and retains the delayed message after provi
       const client = createClient(`http://127.0.0.1:${server.address().port}`, 'synthetic-service-key',
         { auth: {persistSession:false,autoRefreshToken:false} });
       let source = await readFile(new URL('../supabase/functions/check-missed-checkins/index.ts', import.meta.url), 'utf8');
-      source = source.replace("import { createClient } from 'npm:@supabase/supabase-js@2';", 'const {createClient} = injected;')
-        .replace("import nacl from 'npm:tweetnacl@1';", 'const nacl = injected.nacl;');
+      source = source.replace("import { createClient } from 'npm:@supabase/supabase-js@2.116.0';", 'const {createClient} = injected;')
+        .replace("import nacl from 'npm:tweetnacl@1.0.3';", 'const nacl = injected.nacl;');
       source += '\nexport { processStage3Pending };';
       const output = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
       const sandbox = {exports:{},injected:{createClient,nacl},console,TextEncoder,TextDecoder,Date,Uint8Array,atob,btoa,
@@ -282,7 +290,10 @@ test('worker sends only due messages and retains the delayed message after provi
         b64(nonce),b64(nacl.secretbox(new TextEncoder().encode('Synthetic delivery test'),nonce,key))].join('.');
       await sql('UPDATE messages SET body=$1 WHERE user_id=$2', [envelope,f.owner]);
       // Preserve recovery for a stale pre-migration claim with no event ID.
-      await sql("UPDATE messages SET status='sending',delivery_started_at=now()-interval '16 minutes' WHERE id=$1", [f.ids[0]]);
+      await db.exec('RESET ROLE; ALTER TABLE messages DISABLE TRIGGER trg_00_message_send_boundary');
+      await sql("UPDATE messages SET status='sending',delivery_started_at=now()-interval '16 minutes',delivery_first_attempt_at=now()-interval '16 minutes' WHERE id=$1", [f.ids[0]]);
+      await db.exec('ALTER TABLE messages ENABLE TRIGGER trg_00_message_send_boundary');
+      await role();
       const stageEvent = (await sql('SELECT * FROM escalation_events WHERE id=$1', [f.event]))[0];
       const run = () => sandbox.exports.processStage3Pending(client,{user_id:f.owner,name:'Synthetic sender'},stageEvent,
         'synthetic-resend-key','test@example.test',keyPair.secretKey);

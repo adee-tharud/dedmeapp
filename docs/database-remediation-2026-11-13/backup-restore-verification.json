@@ -1,0 +1,56 @@
+[
+  {
+    "created_at": "20261113T073236Z",
+    "format": "pg_dump_custom_aes256gcm",
+    "schemas": [
+      "public",
+      "auth",
+      "storage",
+      "supabase_migrations"
+    ],
+    "ciphertext_sha256": "41e70c79342cbb797dd4027809a51077acbc9ee66967c83ea60efc8331c0f4da",
+    "archive_list_check_passed": true,
+    "archive_entries": 604,
+    "restore_tested": true,
+    "restore_engine": "PostgreSQL 17.12",
+    "restored_counts": {
+      "profiles": 1,
+      "messages": 2,
+      "caregivers": 1,
+      "check_ins": 1,
+      "auth_users": 1,
+      "auth_identities": 1,
+      "storage_objects": 0,
+      "rls_tables": 10,
+      "policies": 16
+    },
+    "restore_scope": "public,auth,storage,supabase_migrations; managed extensions provisioned locally; not full hosted runtime"
+  },
+  {
+    "created_at": "20261113T075423Z",
+    "format": "pg_dump_custom_aes256gcm",
+    "schemas": [
+      "public",
+      "auth",
+      "storage",
+      "supabase_migrations"
+    ],
+    "ciphertext_sha256": "3dfbbc55443804e7d9efb667c3e2e5b0a010f2e2f726eb801c56524d7e9b8315",
+    "archive_list_check_passed": true,
+    "archive_entries": 622,
+    "restore_tested": true,
+    "restore_engine": "PostgreSQL 17.12",
+    "restored_counts": {
+      "profiles": 1,
+      "messages": 2,
+      "caregivers": 1,
+      "check_ins": 1,
+      "auth_users": 1,
+      "auth_identities": 1,
+      "storage_objects": 0,
+      "rls_tables": 11,
+      "policies": 23
+    },
+    "restore_scope": "public,auth,storage,supabase_migrations; managed extensions provisioned locally; not full hosted runtime"
+  }
+]

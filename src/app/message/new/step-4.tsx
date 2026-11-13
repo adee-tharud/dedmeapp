@@ -79,7 +79,8 @@ export default function Step4Screen() {
         body,
         timingType:     timing,
       });
-      reset(); // Clear the composer only after server-confirmed activation.
+      if (useDraftStore.getState().ownerId !== user.id) return;
+      reset(); // Clear only the submitting account's composer.
       router.replace('/message/new/step-5');
     } catch {
       // The hook exposes the failure below and retains the saved draft for retry.

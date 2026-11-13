@@ -97,7 +97,7 @@ export default function TabsLayout() {
   // expose the wrong navigation while an invite is being redeemed.
   const isCaregiver = userRole === 'caregiver';
   const isMember = userRole === 'user';
-  const { data: watchedList } = useCaregiverWatch(userId, isCaregiver);
+  const { data: watchedList } = useCaregiverWatch(userId);
   const caregiverAlertCount = (watchedList ?? []).filter(person =>
     person.hasPendingWelfareCheck ||
     computeWatchStatus(person.lastCheckInAt, person.frequencyDays ?? 1) !== 'ok',
@@ -151,7 +151,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="caregiver-home"
         options={{
-          ...(!isCaregiver ? hidden : {}),
+
           tabBarIcon: ({ focused }) => (
             <TabIcon
               name="eye-outline"
@@ -167,7 +167,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="alerts"
         options={{
-          ...(!isCaregiver ? hidden : {}),
+
           tabBarIcon: ({ focused }) => (
             <TabIcon
               name="notifications-outline"

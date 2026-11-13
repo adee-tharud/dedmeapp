@@ -21,6 +21,13 @@
     },
     "production": {
       "autoIncrement": true
+    },
+    "internal-testing": {
+      "extends": "preview",
+      "autoIncrement": true,
+      "ios": {
+        "simulator": true
+      }
     }
   },
   "submit": {

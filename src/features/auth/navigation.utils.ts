@@ -14,13 +14,17 @@ export function getAuthRedirect(state: NavigationState) {
   const { authenticated, isLoading, onboardingStatus, userRole, hasRegistered, segment } = state;
   if (isLoading || (authenticated && (onboardingStatus === null || userRole === null))) return null;
 
-  const protectedRoute = ['(tabs)', 'message', '(onboarding)', 'welfare-check', 'settings', 'safety-plan', 'invite-caregiver']
+  const protectedRoute = ['(tabs)', 'message', '(onboarding)', 'welfare-check', 'settings', 'safety-plan', 'invite-caregiver', 'account-deletion']
     .includes(segment ?? '');
   const welcomeRoute = !segment || segment === 'index';
 
   if (!authenticated && protectedRoute) {
     return hasRegistered ? '/(auth)/sign-in' : '/(auth)/';
   }
+  if (authenticated && onboardingStatus === 'pending_deletion') {
+    return segment === 'account-deletion' ? null : '/account-deletion';
+  }
+  if (authenticated && segment === 'account-deletion') return '/(tabs)/settings';
   if (authenticated && onboardingStatus === 'incomplete' && segment !== '(onboarding)') {
     return '/(onboarding)/role-select';
   }

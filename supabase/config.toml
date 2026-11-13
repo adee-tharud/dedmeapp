@@ -178,7 +178,7 @@ enable_anonymous_sign_ins = false
 # Allow/disallow testing manual linking of accounts
 enable_manual_linking = false
 # Passwords shorter than this value will be rejected as weak. Minimum 6, recommended 8 or more.
-minimum_password_length = 6
+minimum_password_length = 8
 # Passwords that do not meet the following requirements will be rejected as weak. Supported values
 # are: `letters_digits`, `lower_upper_letters_digits`, `lower_upper_letters_digits_symbols`
 password_requirements = ""
@@ -224,7 +224,7 @@ double_confirm_changes = true
 # Users must prove control of their email before an authenticated session is issued.
 enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
-secure_password_change = false
+secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 # Keep this at the provider-recommended floor so an attacker cannot continually
 # invalidate an unconfirmed user's currently valid code.
@@ -384,7 +384,7 @@ inspector_port = 8083
 deno_version = 2
 
 # Password recovery begins before a user is authenticated. The functions apply
-# their own per-email, server-side challenge and request limits.
+# isolated server-side challenges and an email-delivery cooldown.
 [functions.request-password-reset]
 verify_jwt = false
 
@@ -392,6 +392,10 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.complete-password-reset]
+verify_jwt = false
+
+# Verifies the caller JWT with Auth and requires their current password itself.
+[functions.delete-account]
 verify_jwt = false
 
 # [edge_runtime.secrets]

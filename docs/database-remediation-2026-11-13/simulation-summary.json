@@ -1,0 +1,9 @@
+{
+  "tests": 9,
+  "passed": 9,
+  "failed": 0,
+  "provider_requests": 6,
+  "mocked": 6,
+  "passthrough": 0,
+  "live_email_sent_by_test": false
+}

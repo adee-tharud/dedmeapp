@@ -20,6 +20,8 @@ export interface Database {
           grace_period_hours: number;
           /** Null until server-verified PearTap onboarding is complete. */
           onboarding_completed_at: string | null;
+          monitoring_enabled: boolean;
+          deletion_requested_at: string | null;
           created_at: string;
         };
         Insert: {
@@ -215,7 +217,7 @@ export interface Database {
         Row: {
           id: string;
           monitored_user_id: string;
-          caregiver_user_id: string;
+          caregiver_user_id: string | null;
           escalation_event_id: string | null;
           /** 'pending' | 'person_okay' | 'person_not_okay' */
           status: 'pending' | 'person_okay' | 'person_not_okay';
@@ -227,7 +229,7 @@ export interface Database {
         Insert: {
           id?: string;
           monitored_user_id: string;
-          caregiver_user_id: string;
+          caregiver_user_id: string | null;
           escalation_event_id?: string | null;
           status?: 'pending' | 'person_okay' | 'person_not_okay';
           responded_at?: string | null;

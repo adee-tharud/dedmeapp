@@ -17,6 +17,7 @@ import {
   getCaregiverWatch,
   sendCaregiverInvite,
   cancelCaregiverInvite,
+  revokeCaregiver,
 } from './caregivers.service';
 import type { SaveCaregiverInput } from './caregivers.service';
 import { AccountLimitError } from '@/features/limits/account-limits';
@@ -96,6 +97,19 @@ export function useCancelCaregiverInvite(userId: string) {
     },
     onError: () => {
       void qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) });
+    },
+  });
+}
+
+export function useRevokeCaregiver(userId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: revokeCaregiver,
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) }),
+        qc.invalidateQueries({ queryKey: ['check_ins', userId] }),
+      ]);
     },
   });
 }

@@ -7,6 +7,7 @@
  * gate every tab/onboarding route behind a session check.
  */
 import { useEffect, useRef } from 'react';
+import { View, StyleSheet } from 'react-native';
 import { Stack, router, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -82,8 +83,8 @@ function RootNavigator() {
 
   // Register push token whenever a session is active.
   // Gracefully no-ops in Expo Go (see notifications.service).
-  useRegisterPushToken(session?.user?.id ?? '');
-  useNotificationObserver(Boolean(session));
+  useRegisterPushToken(onboardingStatus === 'pending_deletion' ? '' : session?.user?.id ?? '');
+  useNotificationObserver(Boolean(session) && onboardingStatus !== 'pending_deletion');
 
   // The first completed member session starts with the one setting that makes
   // the safety plan personal. Caregiver-only accounts have no check-in cadence.
@@ -128,9 +129,14 @@ function RootNavigator() {
     return () => clearTimeout(timer);
   }, [session, isLoading, onboardingStatus, hasRegistered, userRole, segment, router]);
 
+  const concealPrivateScreen = isLoading || Boolean(session && (onboardingStatus === null || userRole === null)) || Boolean(getAuthRedirect({
+    authenticated: Boolean(session), isLoading, onboardingStatus, userRole, hasRegistered, segment,
+  }));
+
   return (
     <>
       <StatusBar style="dark" />
+      <View style={{ flex: 1 }} accessibilityElementsHidden={concealPrivateScreen} importantForAccessibility={concealPrivateScreen ? "no-hide-descendants" : "auto"}>
       <Stack
         screenOptions={{
           headerShown: false,
@@ -139,6 +145,7 @@ function RootNavigator() {
         }}
       >
         <Stack.Screen name="index" />
+        <Stack.Screen name="account-deletion" />
         <Stack.Screen name="intro/[step]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(onboarding)" />
@@ -150,6 +157,8 @@ function RootNavigator() {
         <Stack.Screen name="message/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="message/new" options={{ animation: 'slide_from_right' }} />
       </Stack>
+      </View>
+      {concealPrivateScreen ? <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.sky.bg, zIndex: 1000 }]} accessible accessibilityViewIsModal accessibilityRole="progressbar" accessibilityLabel="Loading account" /> : null}
     </>
   );
 }
