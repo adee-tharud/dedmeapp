@@ -235,8 +235,102 @@ test('deletion freezes old JWT access, definer writes and scheduled sends; retry
   assert.equal(await scalar('SELECT count(*)::int FROM messages WHERE user_id=$1',[owner.id]),0);
   assert.equal(await scalar('SELECT count(*)::int FROM escalation_events WHERE user_id=$1',[owner.id]),0);
   assert.equal(await scalar('SELECT count(*)::int FROM profiles WHERE id=$1',[other.id]),1);
-  await role('authenticated',owner.id); assert.equal(await scalar('SELECT account_is_active(auth.uid())'),false);
+  await role('authenticated',owner.id);
+  assert.equal(await scalar("SELECT to_regprocedure('public.account_is_active(uuid)')"),null);
   await assert.rejects(sql('SELECT complete_member_onboarding()'),/pending deletion/);
+});
+
+test('push registration requires a one-time owner-authorized handoff across accounts', async () => {
+  const previous = await user(), next = await user(), outsider = await user();
+  const token = 'ExpoPushToken[handoff-fixture]';
+  const proof = crypto.randomUUID();
+  const register = (id, secret = null) => sql(
+    "SELECT public.register_push_token($1,'ios',$2,$3)", [token, id, secret],
+  );
+  const release = (id, secret = proof) => sql(
+    'SELECT public.release_push_token($1,$2,$3)', [token, id, secret],
+  );
+  const owners = () => sql('SELECT user_id FROM public.push_tokens WHERE token=$1', [token]);
+  const conflict = { code: 'PT409' };
+
+  await role('anon');
+  await assert.rejects(register(previous.id), /permission denied/);
+  await assert.rejects(release(previous.id), /permission denied/);
+  await role('authenticated', previous.id);
+  await sql("SELECT public.register_push_token($1,'ios')", [token]);
+  await register(previous.id);
+  await assert.rejects(sql('SELECT * FROM pebble_private.push_token_handoffs'), /permission denied/);
+
+  await role('authenticated', outsider.id);
+  await assert.rejects(register(previous.id), /account has changed/);
+  await assert.rejects(register(outsider.id, proof), conflict);
+  await assert.rejects(release(previous.id), /account has changed/);
+  await release(outsider.id);
+  await role();
+  assert.deepEqual(await owners(), [{ user_id: previous.id }]);
+
+  await role('authenticated', previous.id);
+  await release(previous.id);
+  await release(previous.id);
+  await role();
+  assert.deepEqual(await owners(), []);
+  await role('authenticated', next.id);
+  await assert.rejects(sql("SELECT public.register_push_token($1,'ios')", [token]), conflict);
+  await assert.rejects(register(next.id, crypto.randomUUID()), conflict);
+  await register(next.id, proof);
+  await register(next.id, proof); // Retry the same request after a lost response.
+  await role('authenticated', outsider.id);
+  await assert.rejects(register(outsider.id, proof), conflict);
+  await role();
+  assert.deepEqual(await owners(), [{ user_id: next.id }]);
+});
+
+test('an expired push handoff still lets the previous owner recover registration', async () => {
+  const previous = await user(), next = await user();
+  const token = 'ExpoPushToken[expired-handoff-fixture]';
+  const proof = crypto.randomUUID();
+  await role('authenticated', previous.id);
+  await sql("SELECT public.register_push_token($1,'android')", [token]);
+  await sql('SELECT public.release_push_token($1,$2,$3)', [token, previous.id, proof]);
+  await db.exec('RESET ROLE');
+  await sql("UPDATE pebble_private.push_token_handoffs SET expires_at=now()-interval '1 minute' WHERE token=$1", [token]);
+  await role('authenticated', next.id);
+  await assert.rejects(sql("SELECT public.register_push_token($1,'android',$2,$3)", [token, next.id, proof]), { code: 'PT409' });
+  await role('authenticated', previous.id);
+  await sql("SELECT public.register_push_token($1,'android')", [token]);
+  assert.equal(await scalar('SELECT user_id FROM public.push_tokens WHERE token=$1', [token]), previous.id);
+});
+
+test('legacy logout removes the delivery registration without allowing an unapproved claim', async () => {
+  const previous = await user(), next = await user();
+  const token = 'ExpoPushToken[legacy-logout-fixture]';
+  const proof = crypto.randomUUID();
+  await role('authenticated', previous.id);
+  await sql("SELECT public.register_push_token($1,'android')", [token]);
+  await sql('DELETE FROM public.push_tokens WHERE token=$1 AND user_id=$2', [token, previous.id]);
+  await role();
+  assert.deepEqual(await sql('SELECT user_id FROM public.push_tokens WHERE token=$1', [token]), []);
+  await role('authenticated', next.id);
+  await assert.rejects(sql("SELECT public.register_push_token($1,'android')", [token]), { code: 'PT409' });
+  await role('authenticated', previous.id);
+  await sql('SELECT public.release_push_token($1,$2,$3)', [token, previous.id, proof]);
+  await role('authenticated', next.id);
+  await sql("SELECT public.register_push_token($1,'android',$2,$3)", [token, next.id, proof]);
+  assert.equal(await scalar('SELECT user_id FROM public.push_tokens WHERE token=$1', [token]), next.id);
+});
+
+test('account-status and push handoff functions are absent from the exposed SECURITY DEFINER surface', async () => {
+  await db.exec('RESET ROLE');
+  const findings = await sql(`
+    SELECT p.proname
+    FROM pg_proc p
+    JOIN pg_namespace n ON p.pronamespace = n.oid
+    WHERE n.nspname IN ('public', 'graphql_public')
+      AND p.proname IN ('account_is_active', 'register_push_token', 'release_push_token')
+      AND p.prosecdef
+      AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+  `);
+  assert.deepEqual(findings, []);
 });
 
 test('all nine historical constraints are validated after checking existing data',async()=>{

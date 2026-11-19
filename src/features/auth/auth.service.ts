@@ -26,7 +26,7 @@ import {
   getPasswordResetChallenge,
   clearDeletedAccountStorage,
 } from './session.service';
-import { unregisterStoredPushToken } from '@/features/notifications';
+import { signOutWithPushHandoff } from '@/features/notifications';
 import { useDraftStore } from '@/features/messages/messages.draft.store';
 import { queryClient } from '@/lib/queryClient';
 
@@ -93,15 +93,16 @@ export async function signIn({ email, password }: SignInInput) {
  * Sign out the current user and clear their session and 30-day metadata from SecureStore.
  */
 export async function signOut() {
+  const { data } = await supabase.auth.getSession();
   useDraftStore.getState().bindToUser(null);
   await queryClient.cancelQueries();
   queryClient.clear();
-  // Must run before Supabase invalidates the JWT; the delete policy then limits
-  // cleanup to this account's registered device token.
-  await unregisterStoredPushToken();
-  await Promise.allSettled([clearSessionMetadata(), clearPendingPasswordReset()]);
-  const { error } = await supabase.auth.signOut();
-  if (error) throw error;
+  const pushReleased = await signOutWithPushHandoff(data.session?.user.id, async () => {
+    await Promise.allSettled([clearSessionMetadata(), clearPendingPasswordReset()]);
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
+  });
+  return { pushReleased };
 }
 
 /**

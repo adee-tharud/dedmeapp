@@ -4,8 +4,9 @@ Project: **pebble**, `ezejtcwknwstlrtuhsus`.
 
 The live database is now **PostgreSQL 17.11.0.019**, both follow-up migrations
 are applied, and the updated backend functions are deployed and source-verified.
-The mobile fixes are implemented and compile into iOS/Android Hermes bundles;
-**they have not been distributed as a mobile release**. This is not an all-clear
+The mobile fixes have now been built and installed as an **internal testing
+release** on both emulators; see [mobile release results](MOBILE_RELEASE_2026-11-13.md)
+for build links, manual-test status and verification limits. This is not an all-clear
 for every operational or application-security concern.
 
 This follows [the earlier database remediation](DATABASE_REMEDIATION_2026-11-13.md)
@@ -30,11 +31,11 @@ reports remain historical evidence.
 
 ## What remains open
 
-1. **Build, test on devices, and distribute the mobile release.** The source is
-   ready and both platform bundles build, but no App Store/EAS release was
-   published. Recovery now requires the new challenge-token protocol: old app
-   versions fail closed and need updating. Exercise the checklist in
-   [SECURITY_OPERATIONS.md](SECURITY_OPERATIONS.md) with dedicated test accounts.
+1. **Internal testing release completed.** Version 1.0.1 was built in EAS and
+   installed on the iPhone 16 Pro simulator and Pixel 8 Pro emulator. You reported
+   finishing manual testing on both. Detailed account-dependent automated device
+   coverage remains limited; see [the release report](MOBILE_RELEASE_2026-11-13.md).
+   Wider store distribution was outside the selected internal-release scope.
 2. **Leaked-password protection remains disabled.** The organization remains on
    Free; Supabase documents this feature for Pro and above. No paid subscription
    change was made. Server-enforced session timeboxing is also not certified;

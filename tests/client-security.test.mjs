@@ -73,7 +73,7 @@ test('auth callback releases the SDK lock and ignores old account reads after a 
   react,'react-native':{AppState:{addEventListener:(name,fn)=>{listeners[name]=fn;return{remove(){}};}}},'@/lib/supabase':{supabase},'./session.service':metadata,
   './profile.service':{getOnboardingStatus:id=>id==='a'?new Promise(resolve=>{resolveOld=resolve;}):Promise.resolve('complete'),syncProfileTimeZone:noop},
   '@/features/checkin':{getCachedCheckIn:async()=>null,checkInKeys:{latest:id=>['checkins',id]}},'@/lib/queryClient':{queryClient:{clear(){},cancelQueries:noop,setQueryData(){}}},
-  '@/features/notifications':{unregisterStoredPushToken:noop},'@/features/messages/messages.draft.store':{useDraftStore:store},
+  '@/features/notifications':{signOutWithPushHandoff:(_id,signOut)=>signOut()},'@/features/messages/messages.draft.store':{useDraftStore:store},
  });
  auth.AuthProvider({children:null});const cleanup=effects[0]();
  assert.equal(listener('SIGNED_IN',{user:{id:'a'}}),undefined);
@@ -85,6 +85,75 @@ test('auth callback releases the SDK lock and ignores old account reads after a 
  resolveOld('complete');await new Promise(resolve=>setTimeout(resolve,10));assert.equal(state[0].user.id,'b');
  listener('SIGNED_OUT',null);assert.equal(state[0],null);assert.equal(store.getState().ownerId,null);
  cleanup();
+});
+
+async function loadPushService(platform, rpc, storage) {
+  const token = 'ExpoPushToken[client-fixture]';
+  const proof = '4fb696a8-5835-4038-a870-05e241f8f58a';
+  const service = await moduleAt('src/features/notifications/notifications.service.ts', {
+    'expo-notifications': {
+      getPermissionsAsync: async () => ({ status: 'granted' }),
+      getExpoPushTokenAsync: async () => ({ data: token }),
+      setNotificationChannelAsync: async () => {},
+      AndroidImportance: { MAX: 5 },
+    },
+    'expo-constants': { easConfig: { projectId: 'synthetic-project' } },
+    'expo-crypto': { randomUUID: () => proof },
+    'expo-secure-store': {
+      getItemAsync: async () => storage.value,
+      setItemAsync: async (_key, value) => { storage.value = value; },
+    },
+    'react-native': { Platform: { OS: platform } },
+    '@/lib/supabase': { supabase: { rpc } },
+    '@/theme/tokens': { colors: { accent: { notify: '#000000' } } },
+  });
+  return { service, token, proof };
+}
+
+for (const platform of ['ios', 'android']) {
+  test(`push handoff waits for in-flight registration and persists the proof before release on ${platform}`, async () => {
+    const storage = { value: null };
+    const calls = [];
+    let finishRegistration;
+    const registrationStarted = Promise.withResolvers();
+    const { service, token, proof } = await loadPushService(platform, (name, args) => {
+      calls.push(name);
+      if (name === 'register_push_token' && args.p_expected_user_id === 'previous') {
+        return new Promise(resolve => {
+          finishRegistration = resolve;
+          registrationStarted.resolve();
+        });
+      }
+      assert.equal(args.p_token, token);
+      assert.equal(args.p_handoff_proof, proof);
+      assert.equal(JSON.parse(storage.value).handoffProof, proof);
+      return Promise.resolve({ error: null });
+    }, storage);
+
+    const registration = service.registerPushToken('previous', () => true, true);
+    await registrationStarted.promise;
+    const signOut = service.signOutWithPushHandoff('previous', async () => { calls.push('sign-out'); });
+    finishRegistration({ error: null });
+    assert.equal(await registration, 'registered');
+    assert.equal(await signOut, true);
+    assert.deepEqual(calls, ['register_push_token', 'release_push_token', 'sign-out']);
+
+    assert.equal(await service.registerPushToken('next', () => true, true), 'registered');
+    assert.deepEqual(JSON.parse(storage.value), { userId: 'next', token });
+  });
+}
+
+test('a failed push release preserves the proof and a conflicted login preserves the previous registration', async () => {
+  const storage = { value: JSON.stringify({ userId: 'previous', token: 'ExpoPushToken[client-fixture]' }) };
+  const { service, proof, token } = await loadPushService('ios', async name => ({
+    error: { code: name === 'release_push_token' ? 'offline' : 'PT409' },
+  }), storage);
+
+  let signedOut = false;
+  assert.equal(await service.signOutWithPushHandoff('previous', async () => { signedOut = true; }), false);
+  assert.equal(signedOut, true);
+  assert.equal(await service.registerPushToken('next', () => true, true), 'handoff_required');
+  assert.deepEqual(JSON.parse(storage.value), { userId: 'previous', token, handoffProof: proof });
 });
 
 test('Expo Router keeps query parsing/serialization with the patched decoder bridge',()=>{

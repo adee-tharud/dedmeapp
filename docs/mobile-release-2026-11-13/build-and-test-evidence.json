@@ -1,0 +1,79 @@
+{
+  "version": "1.0.1",
+  "build_number": {
+    "android_installed": 2,
+    "ios_installed": 1,
+    "ios_eas_record": 2
+  },
+  "profile": "internal-testing",
+  "distribution": "internal; iOS simulator archive and Android APK",
+  "archive_file_count": 157,
+  "private_or_operator_files_found": [],
+  "required_file_hashes": {
+    "package.json": "2f27158e9f9465b1da46d713913b275c9915c29cba8f93671dddeae59d6914d7",
+    "package-lock.json": "98f81e131e103df0d703b2ea1bdac376f2b6ae4ad46b3911d0b9a5d489de06ae",
+    ".npmrc": "a093bb2fed59d699b7f9a62a5203cc196054c624e9c39c6d908c9e7db5dd2464",
+    "app.json": "1d8f0d3c9a24ff51ab4a80d19ed8a59b3e7af58e347335c8204ff599303d8547",
+    "eas.json": "8b1317da2449a7b89bcb1cc08f0669fd53787226c26155cf54a4122fbea648ab",
+    "google-services.json": "446c721007123860ba90f50271ca1a2c893fd6bf04bea500c1b4d4b6e36e0d11",
+    "vendor/decode-uri-component-compat/package.json": "8b03b0a070c5dce2c54fcaa42205acd74d4feae18411603f7bc3790120d8504c",
+    "vendor/decode-uri-component-compat/index.cjs": "e9698c06ddcd7d6386490601f93301db3bc18ceaf7f9fb49469211e8ad0f2289"
+  },
+  "public_environment_matches_local": true,
+  "doctor_checks": {
+    "passed": 21,
+    "failed": 0
+  },
+  "ui_navigation_regressions": {
+    "passed": 23,
+    "failed": 0
+  },
+  "lint": "passed",
+  "typecheck": "passed",
+  "ios": {
+    "build_id": "e5267004-54dd-4bbf-b9ff-72b24910a548",
+    "device": "iPhone 16 Pro",
+    "os": "iOS 18.6",
+    "installed": true,
+    "observed": [
+      "launch to sign-in screen",
+      "sign-in disabled with empty form",
+      "empty-email recovery validation"
+    ],
+    "manual_checks": "User reported completion on both emulators; detailed checklist outcomes were not separately supplied.",
+    "status": "FINISHED",
+    "artifact_sha256": "5f4edf4c15266845cb27c013f76098c5221b4b45c7ed10c6322a6bf5316e06f9",
+    "native_artifact_version": "1.0.1",
+    "native_artifact_build": "1",
+    "url": "https://expo.dev/accounts/adeesha21/projects/deadme/builds/e5267004-54dd-4bbf-b9ff-72b24910a548"
+  },
+  "android": {
+    "build_id": "363c5d2e-d9b2-4ed6-b7c6-2f4adb4d2489",
+    "device": "Pixel 8 Pro",
+    "os": "Android 17",
+    "status": "FINISHED",
+    "installed": true,
+    "native_version": "1.0.1",
+    "native_build": 2,
+    "abi": "arm64-v8a",
+    "artifact_sha256": "56628d327a20abed89c5c9d34feac8f46fbc3d85417b812f6d33c918f1eebc7e",
+    "cold_activity_launch_ms": 1181,
+    "returned_to_app_after_background": true,
+    "manual_checks": "User reported completion on both emulators; automated UI navigation paused when user began entering signup details.",
+    "url": "https://expo.dev/accounts/adeesha21/projects/deadme/builds/363c5d2e-d9b2-4ed6-b7c6-2f4adb4d2489"
+  },
+  "accounts": "No accounts created or credentials entered by the assistant; authenticated actions were not automatically exercised. User performed manual testing.",
+  "artifact_archive_private_files_check": {
+    "android": [],
+    "ios": [],
+    "scope": "Git metadata, private backups, signing-key file names"
+  },
+  "application_source_unchanged_since_upload": true,
+  "post_build_packaging_change": "Excluded .git from future source archives; verified existing binaries contain no .git entries.",
+  "final_upload_inspection": {
+    "files": 129,
+    "excluded_paths_found": [],
+    "includes_vendor_bridge": true,
+    "includes_npmrc": true
+  }
+}

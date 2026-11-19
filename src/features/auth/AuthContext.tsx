@@ -27,7 +27,7 @@ import {
 import { getOnboardingStatus, syncProfileTimeZone, type OnboardingStatus } from './profile.service';
 import { getCachedCheckIn, checkInKeys } from '@/features/checkin';
 import { queryClient } from '@/lib/queryClient';
-import { unregisterStoredPushToken } from '@/features/notifications';
+import { signOutWithPushHandoff } from '@/features/notifications';
 import { useDraftStore } from '@/features/messages/messages.draft.store';
 
 interface AuthState {
@@ -119,11 +119,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (expired) {
             useDraftStore.getState().bindToUser(null);
             void queryClient.cancelQueries(); queryClient.clear();
-            await unregisterStoredPushToken();
-            if (!current(version)) return;
-            await clearSessionMetadata();
-            if (!current(version)) return;
-            await supabase.auth.signOut();
+            await signOutWithPushHandoff(nextSession.user.id, async () => {
+              if (!current(version)) return;
+              await clearSessionMetadata();
+              if (!current(version)) return;
+              await supabase.auth.signOut();
+            });
             return;
           }
           const startTime = await getSessionStartTime();

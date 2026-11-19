@@ -46,3 +46,6 @@ postman/
 supabase/
 scripts/
 tests/
+
+# Build metadata does not require a repository clone
+.git

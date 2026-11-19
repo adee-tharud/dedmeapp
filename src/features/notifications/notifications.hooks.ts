@@ -1,67 +1,43 @@
-/**
- * Notifications hooks — React wrappers over notifications.service.ts.
- *
- * useRegisterPushToken: call once when a session is confirmed.
- *   Internally memoises the token in state so it can be passed to
- *   unregisterPushToken on sign-out.
- */
-import { useEffect, useState } from 'react';
-import { registerPushToken, unregisterPushToken } from './notifications.service';
+import { useEffect } from 'react';
+import { Alert, AppState } from 'react-native';
+import { registerPushToken } from './notifications.service';
 
-// ── Hook ──────────────────────────────────────────────────────────────────────
-
-/**
- * Registers an Expo push token for the given userId.
- *
- * - Sets up the Android notification channel on first mount.
- * - Attempts token registration whenever userId is truthy.
- * - Gracefully no-ops in Expo Go (see notifications.service for details).
- * - Returns the registered token (or null) for use in unregistration on sign-out.
- *
- * Usage:
- *   const { token } = useRegisterPushToken(user?.id ?? '');
- */
 export function useRegisterPushToken(userId: string) {
-  const [token, setToken] = useState<string | null>(null);
-
   useEffect(() => {
     if (!userId) return;
-
     let cancelled = false;
-    let registeredToken: string | null = null;
+    let running = false;
+    let registered = false;
+    let requestPermission = true;
+    let explained = false;
 
-    void (async () => {
-      const nextToken = await registerPushToken(userId);
-      if (cancelled) {
-        // The account changed while registration was in flight. Do not leave a
-        // device token associated with the account that just signed out.
-        if (nextToken) await unregisterPushToken(userId, nextToken);
-        return;
+    const attempt = async () => {
+      if (cancelled || running || registered) return;
+      running = true;
+      try {
+        const result = await registerPushToken(userId, () => !cancelled, requestPermission);
+        requestPermission = false;
+        if (cancelled) return;
+        registered = result === 'registered';
+        if (result === 'handoff_required' && !explained && AppState.currentState === 'active') {
+          explained = true;
+          Alert.alert(
+            'Device notifications are pending',
+            'This device is linked to a previous account. Sign in to that account and log out while online, then sign back in here to enable alerts.',
+          );
+        }
+      } finally {
+        running = false;
       }
+    };
 
-      registeredToken = nextToken;
-      setToken(nextToken);
-    })();
-
+    void attempt();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') void attempt();
+    });
     return () => {
       cancelled = true;
-      if (registeredToken) {
-        void unregisterPushToken(userId, registeredToken);
-        registeredToken = null;
-      }
-      setToken(null);
+      subscription.remove();
     };
   }, [userId]);
-
-  /**
-   * Call this on sign-out to clean up the token from the database.
-   */
-  const unregister = async () => {
-    if (token && userId) {
-      await unregisterPushToken(userId, token);
-      setToken(null);
-    }
-  };
-
-  return { token, unregister };
 }

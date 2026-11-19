@@ -1,4 +1,4 @@
-"""Native PostgreSQL regression for caregiver deletion versus a member's safety lock.
+"""Native PostgreSQL regressions for the safety lock and push handoff.
 PG_TEST_BIN defaults to the Homebrew PostgreSQL 17 bin directory. Synthetic data
 only, private Unix socket, no provider calls, no permanent service.
 """
@@ -53,7 +53,57 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon,authent
     assert query(f"SELECT count(*) FROM caregiver_confirmations WHERE escalation_event_id='{event}' AND caregiver_user_id IS NULL AND status='pending'") == '1'
     assert query(f"SELECT deadline_at::text FROM caregiver_confirmations WHERE escalation_event_id='{event}'") == deadline
     assert query(f"SELECT expected_caregiver_count FROM escalation_events WHERE id='{event}'") == '1'
-    print(json.dumps({'native_engine': query('SHOW server_version'), 'parallel_sessions': 2, 'identity_unlink_waited_for_member_lock': True, 'roster_deadline_and_count_preserved': True, 'real_provider_calls': 0}))
+    recipient, competing_recipient, proof = (str(uuid.uuid4()) for _ in range(3))
+    token = 'ExpoPushToken[concurrent-handoff-fixture]'
+    query(
+        f"INSERT INTO auth.users(id,email) VALUES('{recipient}','next@example.test'),"
+        f"('{competing_recipient}','competing@example.test')"
+    )
+
+    def as_account(account_id, sql):
+        return f"SET request.jwt.claim.sub='{account_id}'; SET ROLE authenticated; {sql}"
+
+    def register(account_id):
+        return as_account(account_id, f"SELECT public.register_push_token('{token}','ios','{account_id}','{proof}');")
+
+    query(register(owner))
+    query(as_account(owner, f"SELECT public.release_push_token('{token}','{owner}','{proof}');"))
+
+    def assert_concurrent_claim_denied(holding_statement):
+        global holder, deleter
+        holder = subprocess.Popen(
+            [pg+'psql', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1'],
+            env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        holder.stdin.write(f"BEGIN; {holding_statement}\n\\echo TOKEN_CHANGE_HELD\n")
+        holder.stdin.flush()
+        while 'TOKEN_CHANGE_HELD' not in holder.stdout.readline():
+            if holder.poll() is not None:
+                raise RuntimeError(holder.stderr.read())
+
+        deleter = subprocess.Popen(
+            [pg+'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose', '-c', register(competing_recipient)],
+            env=dict(env, PGAPPNAME='peartap-synthetic-push-claim'), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        for _ in range(100):
+            blocked = query("SELECT coalesce(bool_or(wait_event_type='Lock'),false) FROM pg_stat_activity WHERE application_name='peartap-synthetic-push-claim'") == 't'
+            if blocked or deleter.poll() is not None:
+                break
+            time.sleep(0.05)
+        assert blocked, 'The claimant must wait for the pending token change'
+        holder.stdin.write('COMMIT;\n\\q\n')
+        holder.stdin.flush()
+        holder.communicate(timeout=10)
+        _, errors = deleter.communicate(timeout=10)
+        assert deleter.returncode != 0 and 'PT409' in errors, errors
+
+    assert_concurrent_claim_denied(register(recipient))
+    assert query(f"SELECT user_id FROM public.push_tokens WHERE token='{token}'") == recipient
+    assert query(f"SELECT count(*) FROM pebble_private.push_token_handoffs WHERE token='{token}'") == '0'
+    assert_concurrent_claim_denied(as_account(recipient, f"DELETE FROM public.push_tokens WHERE token='{token}';"))
+    assert query(f"SELECT count(*) FROM public.push_tokens WHERE token='{token}'") == '0'
+    assert query(f"SELECT previous_user_id FROM pebble_private.push_token_handoffs WHERE token='{token}'") == recipient
+    print(json.dumps({'native_engine': query('SHOW server_version'), 'parallel_sessions': 2, 'identity_unlink_waited_for_member_lock': True, 'roster_deadline_and_count_preserved': True, 'only_one_push_handoff_claim_succeeded': True, 'claim_during_legacy_logout_denied': True, 'real_provider_calls': 0}))
 finally:
     for process in (holder, deleter):
         if process is not None and process.poll() is None: process.kill(); process.wait()

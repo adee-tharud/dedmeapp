@@ -123,7 +123,12 @@ export default function SettingsScreen() {
           style: 'destructive',
           onPress: () => {
             signOutMutation.mutate(undefined, {
-              onSuccess: () => router.replace('/(auth)/sign-in'),
+              onSuccess: ({ pushReleased }) => {
+                router.replace('/(auth)/sign-in');
+                if (!pushReleased) {
+                  Alert.alert('Device notifications are pending', 'This device may still receive alerts from your previous account. When you are back online, sign in to that account and log out again before sharing this device.');
+                }
+              },
               onError: () =>
                 Alert.alert('Error', 'Could not log out. Please try again.'),
             });
