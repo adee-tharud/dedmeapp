@@ -1,0 +1,44 @@
+{
+  "date": "2026-11-13",
+  "suite": {
+    "passed": 49,
+    "failed": 0,
+    "skipped": 0,
+    "provider_requests": 13,
+    "mocked": 13,
+    "passthrough": 0
+  },
+  "native_concurrency": {
+    "engine": "17.12 Homebrew",
+    "parallel_sessions": 2,
+    "identity_unlink_waited_for_member_lock": true,
+    "roster_deadline_and_count_preserved": true
+  },
+  "lint": "passed",
+  "application_typecheck": "passed",
+  "edge_function_strict_typecheck": "passed",
+  "expo_dependency_check": "passed",
+  "clean_npm_ci": "passed with existing .npmrc; install scripts disabled in the temporary check",
+  "native_bundle_exports": [
+    "ios Hermes",
+    "android Hermes"
+  ],
+  "device_tests": "not performed",
+  "app_release": "not distributed",
+  "npm_audit": {
+    "critical": 0,
+    "high": 0,
+    "moderate": 0,
+    "low": 3
+  },
+  "post_upgrade_ssl_enforced": true,
+  "network": {
+    "ipv4": [
+      "0.0.0.0/0"
+    ],
+    "ipv6": [
+      "::/0"
+    ],
+    "decision": "retained at explicit user request"
+  }
+}

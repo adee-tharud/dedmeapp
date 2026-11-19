@@ -1,0 +1,173 @@
+{
+  "target": {
+    "project_ref": "ezejtcwknwstlrtuhsus",
+    "local_scope": "base"
+  },
+  "counts": {
+    "update": 8,
+    "remote_only": 7,
+    "local_only": 1,
+    "total": 16
+  },
+  "auth_nonsecret_changes": [
+    {
+      "path": [
+        "auth",
+        "additional_redirect_urls"
+      ],
+      "class": "update",
+      "declared": true,
+      "local": [
+        "https://127.0.0.1:3000"
+      ],
+      "remote": []
+    },
+    {
+      "path": [
+        "auth",
+        "mfa",
+        "totp",
+        "enroll_enabled"
+      ],
+      "class": "update",
+      "declared": true,
+      "local": false,
+      "remote": true
+    },
+    {
+      "path": [
+        "auth",
+        "mfa",
+        "totp",
+        "verify_enabled"
+      ],
+      "class": "update",
+      "declared": true,
+      "local": false,
+      "remote": true
+    },
+    {
+      "path": [
+        "auth",
+        "password_requirements"
+      ],
+      "class": "local_only",
+      "declared": true,
+      "local": "",
+      "remote": null
+    },
+    {
+      "path": [
+        "auth",
+        "site_url"
+      ],
+      "class": "update",
+      "declared": true,
+      "local": "http://127.0.0.1:3000",
+      "remote": "deadme://"
+    },
+    {
+      "path": [
+        "auth",
+        "sms",
+        "twilio",
+        "enabled"
+      ],
+      "class": "update",
+      "declared": true,
+      "local": false,
+      "remote": true
+    }
+  ],
+  "comparison_scope": {
+    "present": [
+      "api",
+      "auth",
+      "database",
+      "pooler",
+      "realtime",
+      "storage"
+    ],
+    "missing": []
+  },
+  "masked_fields": [
+    [
+      "auth",
+      "external",
+      "apple",
+      "secret"
+    ],
+    [
+      "auth",
+      "sms",
+      "twilio",
+      "auth_token"
+    ]
+  ],
+  "unmanaged_fields": [
+    [
+      "auth",
+      "external",
+      "apple",
+      "client_id"
+    ],
+    [
+      "auth",
+      "external",
+      "apple",
+      "email_optional"
+    ],
+    [
+      "auth",
+      "oauth_server",
+      "allow_dynamic_registration"
+    ],
+    [
+      "auth",
+      "oauth_server",
+      "authorization_url_path"
+    ],
+    [
+      "auth",
+      "rate_limit",
+      "email_sent"
+    ],
+    [
+      "auth",
+      "sms",
+      "twilio",
+      "account_sid"
+    ],
+    [
+      "auth",
+      "sms",
+      "twilio",
+      "message_service_sid"
+    ],
+    [
+      "db",
+      "network_restrictions",
+      "allowed_cidrs"
+    ],
+    [
+      "db",
+      "network_restrictions",
+      "allowed_cidrs_v6"
+    ],
+    [
+      "storage",
+      "analytics",
+      "max_catalogs"
+    ],
+    [
+      "storage",
+      "analytics",
+      "max_namespaces"
+    ],
+    [
+      "storage",
+      "analytics",
+      "max_tables"
+    ]
+  ]
+}

@@ -1,0 +1,32 @@
+[
+  {
+    "function": "send-caregiver-invite",
+    "deployed_sha256": "09410041a712c02fc40c95440ca3ab6ff91fa92c6d8eecdfbc9b8bcae12f2f53",
+    "repository_sha256": "09410041a712c02fc40c95440ca3ab6ff91fa92c6d8eecdfbc9b8bcae12f2f53",
+    "matches": true
+  },
+  {
+    "function": "check-missed-checkins",
+    "deployed_sha256": "96d98af3577a1576567a8e522265153dc80668df1dc3ef9d4bc1ad4183bcf483",
+    "repository_sha256": "6962d5d2f0551e42dfa16f3b4df01ee8de170d989d014799776b45acd2437bc0",
+    "matches": false
+  },
+  {
+    "function": "complete-password-reset",
+    "deployed_sha256": "bde377e7a107aab548ae73270fe77fcf5e9c91a7f3e830e7c23b416883326a0e",
+    "repository_sha256": "bde377e7a107aab548ae73270fe77fcf5e9c91a7f3e830e7c23b416883326a0e",
+    "matches": true
+  },
+  {
+    "function": "verify-password-reset-otp",
+    "deployed_sha256": "96585103dfc78b2cdc60418f7b07ff677210232641ee966c82ab536395f5d412",
+    "repository_sha256": "96585103dfc78b2cdc60418f7b07ff677210232641ee966c82ab536395f5d412",
+    "matches": true
+  },
+  {
+    "function": "request-password-reset",
+    "deployed_sha256": "1c246a0b4e92a4dc38ea3e6ba42598e0dc1ba13ab07b29af69e0372e177ff20f",
+    "repository_sha256": "1c246a0b4e92a4dc38ea3e6ba42598e0dc1ba13ab07b29af69e0372e177ff20f",
+    "matches": true
+  }
+]

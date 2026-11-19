@@ -11,13 +11,19 @@ http.createServer(async (req, res) => {
   };
   const state = await pm.state.get('resend-delivery.requests') || [];
   const emails = await pm.state.get('resend-delivery.emails') || {};
+  if (req.method === 'POST' && req.url === '/__test/reset') {
+    await pm.state.set('resend-delivery.requests', []);
+    await pm.state.set('resend-delivery.emails', {});
+    return send(200, { reset: true });
+  }
+  if (req.method === 'GET' && req.url === '/__test/emails') return send(200, { emails: Object.values(emails).map(e => JSON.parse(e.body)) });
   if (req.method === 'GET' && req.url === '/__test/stats') {
     return send(200, { requests: state, uniqueEmails: Object.keys(emails).length });
   }
   if (req.method !== 'POST' || req.url !== '/emails') return send(501, { message: 'Endpoint not modeled' });
   const body = req.body;
   const key = req.headers['idempotency-key'];
-  if (!body?.from || !body?.to?.length || !body?.subject || !body?.html || !key) {
+  if (!body?.from || !body?.to?.length || !body?.subject || (!body?.html && !body?.text) || !key) {
     return send(422, { name: 'validation_error', message: 'Missing send-email fields or test idempotency key' });
   }
   const failure = req.headers['x-test-provider-failure'] === 'true';

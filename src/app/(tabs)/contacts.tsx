@@ -13,7 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { useAuth } from '@/features/auth/AuthContext';
-import { useCaregivers, useResendCaregiverInvite, useCancelCaregiverInvite } from '@/features/contacts';
+import { useCaregivers, useResendCaregiverInvite, useCancelCaregiverInvite, useRevokeCaregiver } from '@/features/contacts';
 import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
 import { avatarInitial } from '@/utils';
 
@@ -84,6 +84,7 @@ export default function ContactsScreen() {
   const { data: caregivers, isLoading, isFetching, isError, refetch } = useCaregivers(userId, 0);
   const resendMutation = useResendCaregiverInvite(userId);
   const cancelMutation = useCancelCaregiverInvite(userId);
+  const revokeMutation = useRevokeCaregiver(userId);
   const countKnown = !!user && caregivers !== undefined && !isLoading && !isError;
   const caregiverCount = caregivers?.length ?? 0;
   const atCapacity = countKnown && caregiverCount >= ACCOUNT_LIMITS.caregivers;
@@ -269,6 +270,23 @@ export default function ContactsScreen() {
                         {isCancelling ? <ActivityIndicator size="small" color={colors.brand[600]} /> : (
                           <Text style={styles.resendBtnText}>Cancel invitation</Text>
                         )}
+                      </TouchableOpacity>
+                    )}
+                    {!isPending && (
+                      <TouchableOpacity
+                        style={styles.resendBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${caregiver.name} from your circle`}
+                        disabled={revokeMutation.isPending}
+                        onPress={() => Alert.alert('Remove caregiver?',
+                          `${caregiver.name} will lose access to your check-ins and future welfare requests. This also records a check-in and cancels your current unsent safety cycle. Messages already processing may not be recalled.`, [
+                            { text: 'Keep caregiver', style: 'cancel' },
+                            { text: 'Remove', style: 'destructive', onPress: () => revokeMutation.mutate(caregiver.id, {
+                              onError: error => Alert.alert('Could not remove caregiver', error.message),
+                            }) },
+                          ])}
+                      >
+                        <Text style={styles.resendBtnText}>{revokeMutation.isPending && revokeMutation.variables === caregiver.id ? 'Removing…' : 'Remove caregiver'}</Text>
                       </TouchableOpacity>
                     )}
                   </View>

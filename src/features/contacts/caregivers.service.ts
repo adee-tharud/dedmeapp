@@ -165,6 +165,13 @@ export async function cancelCaregiverInvite(caregiverId: string, userId: string)
   }
 }
 
+/** Withdraw an accepted caregiver's access and cancel the previous safety cycle. */
+export async function revokeCaregiver(caregiverId: string): Promise<void> {
+  const { data, error } = await (supabase.rpc as any)('revoke_caregiver', { p_caregiver_id: caregiverId });
+  if (error) throw error;
+  if (data !== true) throw new Error('Caregiver removal could not be confirmed.');
+}
+
 // ── Caregiver side ────────────────────────────────────────────────────────────
 
 /**

@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
+import { AccountDeletionForm } from '@/features/auth/AccountDeletionForm';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useProfile, useSignOut } from '@/features/auth';
 import { formatReminderTime, useUpdateSettings } from '@/features/settings';
@@ -85,6 +86,7 @@ export default function SettingsScreen() {
   const { data: profile, isLoading: profileLoading } = useProfile();
   const signOutMutation = useSignOut();
 
+  const [deleteVisible, setDeleteVisible] = useState(false);
   const [editNameVisible, setEditNameVisible] = useState(false);
   const [nameInput, setNameInput] = useState('');
 
@@ -121,7 +123,12 @@ export default function SettingsScreen() {
           style: 'destructive',
           onPress: () => {
             signOutMutation.mutate(undefined, {
-              onSuccess: () => router.replace('/(auth)/sign-in'),
+              onSuccess: ({ pushReleased }) => {
+                router.replace('/(auth)/sign-in');
+                if (!pushReleased) {
+                  Alert.alert('Device notifications are pending', 'This device may still receive alerts from your previous account. When you are back online, sign in to that account and log out again before sharing this device.');
+                }
+              },
               onError: () =>
                 Alert.alert('Error', 'Could not log out. Please try again.'),
             });
@@ -132,16 +139,7 @@ export default function SettingsScreen() {
     );
   };
 
-  const handleDeleteAccount = () => {
-    Alert.alert(
-      'Delete account',
-      'This will permanently delete your account, messages, and contacts. This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => {} },
-      ],
-    );
-  };
+  const handleDeleteAccount = () => setDeleteVisible(true);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -305,6 +303,14 @@ export default function SettingsScreen() {
         <Text style={styles.version}>PearTap · v1.0.0</Text>
       </ScrollView>
 
+      <Modal visible={deleteVisible} transparent animationType="fade" onRequestClose={() => {}}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Delete account</Text>
+            <AccountDeletionForm onCancel={() => setDeleteVisible(false)} />
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
       {/* ── Edit Name Modal ──────────────────────────────────────────────── */}
       <Modal
         visible={editNameVisible}

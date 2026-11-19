@@ -10,7 +10,7 @@ type ProfileRow    = Database['public']['Tables']['profiles']['Row'];
 type ProfileInsert = Database['public']['Tables']['profiles']['Insert'];
 type ProfileUpdate = Database['public']['Tables']['profiles']['Update'];
 
-export type OnboardingStatus = 'complete' | 'incomplete';
+export type OnboardingStatus = 'complete' | 'incomplete' | 'pending_deletion';
 
 /**
  * Fetch the current user's profile row.
@@ -84,6 +84,9 @@ export async function syncProfileTimeZone(userId: string): Promise<void> {
  * A missing profile or a failed read is treated as incomplete by callers.
  */
 export async function getOnboardingStatus(userId: string): Promise<OnboardingStatus> {
+  const { data: pending, error } = await supabase.rpc('account_deletion_pending');
+  if (error) throw error;
+  if (pending) return 'pending_deletion';
   const profile = await getProfile(userId);
   return profile?.onboarding_completed_at ? 'complete' : 'incomplete';
 }

@@ -1,0 +1,52 @@
+{
+  "scope": "Captured deployed definitions + synthetic local PostgreSQL; no provider calls",
+  "policy_drift": {
+    "extra_deployed": [
+      "caregivers.insert own caregivers",
+      "caregivers.select own caregivers",
+      "caregivers.update own caregivers",
+      "profiles.select own profile",
+      "profiles.insert own profile",
+      "profiles.update own profile"
+    ],
+    "missing_deployed": []
+  },
+  "results": [
+    {
+      "id": "D01",
+      "observed": "Delayed message is not due and new RPC refuses it, but the deployed worker claim UPDATE accepts it during a mixed-timing cycle."
+    },
+    {
+      "id": "D02",
+      "observed": "After a fresh check-in, the new RPC blocks the message but the deployed worker direct claim still succeeds."
+    },
+    {
+      "id": "S01",
+      "observed": "Deployed policies/functions permit an authenticated owner to supply a future timestamp."
+    },
+    {
+      "id": "S07",
+      "observed": "Captured invite RPC accepts an unrelated-email token holder."
+    },
+    {
+      "id": "S06/D03",
+      "observed": "Owner cannot revoke accepted caregiver; an extra live permissive policy nevertheless permits editing accepted contact details."
+    },
+    {
+      "id": "D03",
+      "observed": "Legacy live policy permits direct creation of an accepted caregiver row without completing invite acceptance."
+    },
+    {
+      "id": "S03",
+      "observed": "Captured reset definitions reproduce the two-request quota exhaustion and code invalidation."
+    },
+    {
+      "id": "D09",
+      "observed": "With one missing confirmation, all existing responses are safe but resolution is refused despite a passed timeout; the worker allOkay branch has no fallback."
+    },
+    {
+      "control": "PASS",
+      "observed": "Cross-account writes, client delivery/reset access, and direct calls to trigger-only SECURITY DEFINER bodies remain blocked."
+    }
+  ]
+}

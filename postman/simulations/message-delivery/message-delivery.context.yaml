@@ -2,6 +2,27 @@ purpose:
   stands_in_for: Resend POST /emails, using synthetic recipients and a local idempotency store.
   unblocks: Verification of the real Stage 3 worker's fixed 48-hour scheduling and failure recovery without sending email.
 assumptions:
+  - id: isolated-recovery-and-deletion
+    status: supported
+    claim: Independent reset attempts survive other requests and guesses; grants are one-use, deletion verifies the caller and password, and Auth failures leave database access frozen.
+    reason: Actual Edge handlers and Supabase JS 2.116.0 used real HTTP against a local Auth/RPC adapter executing the real migrations, with Resend traffic intercepted by this simulation.
+    verification: On 2026-11-13 the full suite passed 49 tests, zero failures/skips, and all 13 provider/control requests were mocked with zero passthrough. Known/unknown/throttled reset response shapes, provider failure, grant replay and Auth update/revoke/delete failures were exercised. A separate two-session native PostgreSQL 17.12 test proved caregiver identity unlink waits for the member safety lock and preserves another member's roster deadline/count.
+    source: tests/database-security.test.mjs; tests/client-security.test.mjs; scripts/test-security-concurrency.py; docs/database-remediation-2026-11-13/open-issues-checks.json
+    updated_at: "2026-11-13"
+  - id: recovery-production-limits
+    status: unresolved
+    claim: Continuous targeted recovery request abuse is fully prevented.
+    reason: The 60-second email reservation still needs gateway or CAPTCHA protection against a sustained requester. The local Auth adapter models the documented SDK paths; it does not prove hosted Auth deletion behavior or real SMTP delivery.
+    verification: No real account password or identity was changed by the live endpoint smoke checks. Native-device UI tests and app distribution remain necessary.
+    source: docs/SECURITY_OPERATIONS.md
+    updated_at: "2026-11-13"
+  - id: database-hardening-provider-compatibility
+    status: supported
+    claim: The hardened database and updated worker preserve mixed-delay scheduling, retry-key reuse, and terminal retry suppression in the local provider-500 scenario.
+    reason: The actual worker and Supabase HTTP client ran against PostgreSQL with the new hardening migration and the existing Resend stand-in.
+    verification: On 2026-11-13 all nine delivery tests passed, including the HTTP integration. Six provider/control requests were intercepted, with zero passthrough. A separate eight-test database suite verified old direct-claim blocking, fresh-check-in cancellation, immutable first-attempt history and the 23-hour cutoff, atomic rosters, email-bound invitations, revocation, and latest-per-member pagination. No real provider calls or concurrent multi-connection stress test were performed.
+    source: tests/database-security.test.mjs; tests/message-delivery.test.mjs; supabase/migrations/20261113060541_harden_database_safety_boundaries.sql; docs/database-remediation-2026-11-13/simulation-summary.json
+    updated_at: "2026-11-13"
   - id: sender-reuses-idempotency-key
     status: supported
     claim: In the tested mixed-timing provider-500 scenario, the worker retries the delayed message using the same idempotency key and sends no extra message on a terminal retry.
@@ -17,6 +38,14 @@ assumptions:
     source: https://resend.com/docs/dashboard/emails/idempotency-keys
     updated_at: "2026-11-12"
 fingerprints:
+  - id: remaining-security-remediation
+    date: "2026-11-13"
+    commit: "working tree with isolated recovery, deletion, dependency patches and roster-preserving identity unlink"
+    cli: "1.87.0"
+  - id: database-safety-hardening
+    date: "2026-11-13"
+    commit: "b38e8a5ec9750ec59c8822a92f9a9956d41a6432 (working tree with database hardening)"
+    cli: "1.87.0"
   - id: fixed-48-hour-local
     date: "2026-11-12"
     commit: "9c5254011b578597b22ba8d1d0d15ea9fcfb442e (working tree with fixed-delay changes)"

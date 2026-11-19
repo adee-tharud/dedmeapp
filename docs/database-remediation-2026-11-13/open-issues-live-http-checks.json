@@ -1,0 +1,30 @@
+{
+  "scope": "unknown reserved-domain email and invalid/unauthenticated requests only; no real email or account deletion",
+  "results": [
+    {
+      "name": "request-password-reset",
+      "status": 200,
+      "expected": 200,
+      "no_store": true,
+      "opaque_challenge": true
+    },
+    {
+      "name": "verify-password-reset-otp",
+      "status": 400,
+      "expected": 400,
+      "no_store": true
+    },
+    {
+      "name": "complete-password-reset",
+      "status": 400,
+      "expected": 400,
+      "no_store": true
+    },
+    {
+      "name": "delete-account",
+      "status": 401,
+      "expected": 401,
+      "no_store": true
+    }
+  ]
+}

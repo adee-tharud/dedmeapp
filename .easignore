@@ -34,3 +34,18 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Local secrets, encrypted database backups and private recovery keys
+.env
+.env.*
+.private-backups/
+
+# Audit artifacts and operator-only scripts are not mobile build inputs
+docs/
+postman/
+supabase/
+scripts/
+tests/
+
+# Build metadata does not require a repository clone
+.git

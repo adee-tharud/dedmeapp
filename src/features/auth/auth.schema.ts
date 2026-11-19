@@ -7,6 +7,12 @@
  */
 import { z } from 'zod';
 
+// Count UTF-8 bytes without depending on a native TextEncoder polyfill.
+const passwordByteLength = (value: string) => Array.from(value).reduce((total, c) => {
+  const point = c.codePointAt(0)!;
+  return total + (point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4);
+}, 0);
+
 export const signUpSchema = z.object({
   name: z
     .string()
@@ -21,7 +27,8 @@ export const signUpSchema = z.object({
   password: z
     .string()
     .min(8, 'Password must be at least 8 characters')
-    .max(72, 'Password is too long'), // bcrypt max
+    .max(72, 'Password is too long')
+    .refine(value => passwordByteLength(value) <= 72, 'Password must use at most 72 UTF-8 bytes'), // bcrypt max
 });
 
 export const signInSchema = z.object({
@@ -64,7 +71,8 @@ export const passwordResetSchema = z
     password: z
       .string()
       .min(8, 'Password must be at least 8 characters')
-      .max(72, 'Password is too long'),
+      .max(72, 'Password is too long')
+    .refine(value => passwordByteLength(value) <= 72, 'Password must use at most 72 UTF-8 bytes'),
     confirmPassword: z.string(),
   })
   .refine(({ password, confirmPassword }) => password === confirmPassword, {

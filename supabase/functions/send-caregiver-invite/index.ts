@@ -14,7 +14,7 @@
  * 7. Secrets: RESEND_API_KEY read strictly from Deno.env secrets.
  */
 // @ts-ignore: Deno npm specifier resolved by Supabase Edge Runtime
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.116.0';
 
 // Ambient declaration for editor TypeScript environments
 declare const Deno: {

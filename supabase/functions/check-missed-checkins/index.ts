@@ -41,9 +41,9 @@
  */
 
 // @ts-ignore: Deno npm specifier resolved by Supabase Edge Runtime
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.116.0';
 // @ts-ignore: Deno npm specifier resolved by Supabase Edge Runtime
-import nacl from 'npm:tweetnacl@1';
+import nacl from 'npm:tweetnacl@1.0.3';
 
 // ── Ambient Deno types (for local editor TypeScript environments) ──────────────
 declare const Deno: {
@@ -92,7 +92,7 @@ interface EscalationEvent {
 interface CaregiverConfirmation {
   id: string;
   monitored_user_id: string;
-  caregiver_user_id: string;
+  caregiver_user_id: string | null;
   escalation_event_id: string;
   status: 'pending' | 'person_okay' | 'person_not_okay';
   responded_at: string | null;
@@ -498,67 +498,28 @@ async function fireStage3(
 
   const displayName = user.name?.trim() || 'Someone in your circle';
 
-  // ── 1. Fetch all accepted caregivers ──────────────────────────────────────
-  const { data: caregivers, error: cgError } = await supabase
-    .from('caregivers')
-    .select('caregiver_user_id, name')
-    .eq('user_id', user.user_id)
-    .eq('status', 'accepted')
-    .not('caregiver_user_id', 'is', null);
-
-  if (cgError) {
-    console.error(
-      `[check-missed-checkins] Failed to fetch caregivers for ${user.user_id}:`,
-      cgError.message,
-    );
-  }
-
-  // ── 2. Insert stage_3 escalation_events row FIRST so we get its ID ────────
+  // The database trigger commits the event and full caregiver roster together.
+  // A failed roster insert rolls back the event, allowing a clean retry.
   const { data: evtRow, error: evtError } = await supabase
     .from('escalation_events')
     .insert({ user_id: user.user_id, stage: 'stage_3' })
     .select('id')
     .single();
-
   if (evtError || !evtRow) {
-    console.error(
-      `[check-missed-checkins] Failed to insert stage_3 event for ${user.user_id}:`,
-      evtError?.message,
-    );
-    // Still attempt push notifications even if DB write failed
+    console.error(`[check-missed-checkins] Stage 3 creation failed for ${user.user_id}:`, evtError?.message);
+    return;
   }
-
-  const escalationEventId: string | null = evtRow?.id ?? null;
+  const { data: caregivers, error: rosterError } = await supabase
+    .from('caregiver_confirmations')
+    .select('caregiver_user_id')
+    .eq('escalation_event_id', evtRow.id);
+  if (rosterError) {
+    console.error(`[check-missed-checkins] Cannot read committed caregiver roster:`, rosterError.message);
+    return;
+  }
   const deadlineAt = new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString();
-
-  // ── 3. Push each caregiver + insert confirmation row ─────────────────────
   for (const cg of caregivers ?? []) {
-    // Insert confirmation row (service-role bypasses RLS).
-    // The UNIQUE constraint on (monitored_user_id, caregiver_user_id, escalation_event_id)
-    // silently rejects duplicate inserts, making this safe to retry on cron re-runs.
-    if (escalationEventId) {
-      const { error: confirmError } = await supabase
-        .from('caregiver_confirmations')
-        .insert({
-          monitored_user_id:   user.user_id,
-          caregiver_user_id:   cg.caregiver_user_id,
-          escalation_event_id: escalationEventId,
-          status:              'pending',
-          deadline_at:         deadlineAt,
-        });
-
-      if (confirmError) {
-        // code 23505 = unique_violation; expected on cron retry — safe to ignore
-        if (confirmError.code !== '23505') {
-          console.warn(
-            `[check-missed-checkins] Could not insert confirmation row for caregiver ` +
-            `${cg.caregiver_user_id}:`,
-            confirmError.message,
-          );
-        }
-      }
-    }
-
+    if (!cg.caregiver_user_id) continue; // identity may have been deleted after the snapshot
     // Push notification with deep-link data payload
     const caregiverTokens = await getPushTokensForUser(supabase, cg.caregiver_user_id);
     for (const token of caregiverTokens) {
@@ -1198,102 +1159,33 @@ Deno.serve(async (req) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    // ── 4. Gap 1: Fetch all profiles that have check_in_frequency_days set ────
-    const { data: profiles, error: profilesError } = await supabase
-      .from('profiles')
-      .select('id, name, check_in_frequency_days, reminder_time, time_zone, grace_period_hours, created_at')
-      .not('check_in_frequency_days', 'is', null);
-
-    if (profilesError) {
-      console.error('[check-missed-checkins] Failed to fetch profiles:', profilesError.message);
-      return new Response(
-        JSON.stringify({ error: 'Failed to fetch profiles.' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    if (!profiles || profiles.length === 0) {
-      console.log('[check-missed-checkins] No profiles with check_in_frequency_days — nothing to do.');
-      return new Response(
-        JSON.stringify({ processed: 0, escalated: 0, durationMs: Date.now() - startTime }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    // ── 4b. Fetch all caregiver_user_ids to exclude from escalation ───────────
-    // When a caregiver signs up they get an auto-created profiles row with
-    // default check_in_frequency_days = 1.  Without this filter the escalation
-    // engine would treat caregivers as overdue monitored persons and fire
-    // Stage 1 / 2 / 3 for them — which is wrong.
-    //
-    // A user is excluded if they appear as caregiver_user_id in ANY caregivers
-    // row (accepted or pending), because even a pending caregiver has signed up
-    // and should not be monitored by this system.
-    const { data: caregiverRows, error: caregiverError } = await supabase
-      .from('caregivers')
-      .select('caregiver_user_id')
-      .not('caregiver_user_id', 'is', null);
-
-    if (caregiverError) {
-      console.error('[check-missed-checkins] Failed to fetch caregiver_user_ids:', caregiverError.message);
-      return new Response(
-        JSON.stringify({ error: 'Failed to fetch caregiver records.' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    const caregiverUserIds = new Set<string>(
-      (caregiverRows ?? []).map((r: { caregiver_user_id: string }) => r.caregiver_user_id),
-    );
-
-    // Filter out profiles that belong to caregiver-only accounts
-    const monitoredProfiles = profiles.filter(
-      (p: { id: string }) => !caregiverUserIds.has(p.id),
-    );
-
-    console.log(
-      `[check-missed-checkins] Total profiles: ${profiles.length}, ` +
-      `Caregivers excluded: ${profiles.length - monitoredProfiles.length}, ` +
-      `Monitored persons: ${monitoredProfiles.length}`,
-    );
-
-    if (monitoredProfiles.length === 0) {
-      console.log('[check-missed-checkins] No monitored persons to process — nothing to do.');
-      return new Response(
-        JSON.stringify({ processed: 0, escalated: 0, durationMs: Date.now() - startTime }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    // ── 5. Gap 1: Fetch last check-in per user (single batch query) ───────────
-    // Fetching all check-ins in one query and building a Map is more efficient
-    // than N per-user queries, especially as the user base grows.
-    const userIds = monitoredProfiles.map((p: { id: string }) => p.id);
-
-    const { data: lastCheckIns, error: checkInError } = await supabase
-      .from('check_ins')
-      .select('user_id, checked_in_at')
-      .in('user_id', userIds)
-      .order('checked_in_at', { ascending: false });
-
-    if (checkInError) {
-      console.error(
-        '[check-missed-checkins] Failed to fetch check_ins:',
-        checkInError.message,
-      );
-      return new Response(
-        JSON.stringify({ error: 'Failed to fetch check-in records.' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    // Build user_id → latest checked_in_at map (results are DESC, first hit = latest)
-    const lastCheckInMap = new Map<string, string>();
-    for (const ci of lastCheckIns ?? []) {
-      if (!lastCheckInMap.has(ci.user_id)) {
-        lastCheckInMap.set(ci.user_id, ci.checked_in_at);
+    // The database returns one latest check-in per enrolled member. Keyset
+    // pages remain complete even when the history exceeds PostgREST's row cap.
+    // Caregiver membership is independent of a member's own monitoring plan.
+    const monitoredProfiles: Array<{
+      id: string; name: string | null; check_in_frequency_days: number;
+      reminder_time: string; time_zone: string; grace_period_hours: number | null;
+      created_at: string; last_check_in: string | null;
+    }> = [];
+    let afterId: string | null = null;
+    for (;;) {
+      const { data: page, error }: {
+        data: typeof monitoredProfiles | null;
+        error: { message: string } | null;
+      } = await supabase.rpc('list_monitored_members', {
+        p_after_id: afterId, p_limit: 200,
+      });
+      if (error) {
+        console.error('[check-missed-checkins] Member page failed:', error.message);
+        return new Response(JSON.stringify({ error: 'Failed to read monitoring state.' }), {
+          status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
       }
+      if (!page?.length) break;
+      monitoredProfiles.push(...page);
+      afterId = page[page.length - 1].id;
     }
+    const lastCheckInMap = new Map(monitoredProfiles.map(p => [p.id, p.last_check_in]));
 
     // ── 6. Gap 1: Determine overdue users ─────────────────────────────────────
     const now = new Date();

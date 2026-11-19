@@ -1,0 +1,20 @@
+{
+  "checked_at": "2026-11-13T08:18:40.234038+00:00",
+  "version": "17.11",
+  "reset_flows": 0,
+  "pending_deletions": 0,
+  "scheduler": [
+    {
+      "jobid": 4,
+      "schedule": "*/15 * * * *",
+      "active": true
+    }
+  ],
+  "latest_cron_run": {
+    "started_at": "2026-11-13T08:15:00.424461+00:00",
+    "ended_at": "2026-11-13T08:15:00.50809+00:00",
+    "status": "succeeded"
+  },
+  "recent_cron_failures": 0,
+  "public_anon_definer_count": 0
+}

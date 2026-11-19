@@ -103,10 +103,6 @@ export default function TabsLayout() {
     computeWatchStatus(person.lastCheckInAt, person.frequencyDays ?? 1) !== 'ok',
   ).length;
 
-  // Helper: hide a tab without removing its route from the stack.
-  // tabBarItemStyle: { display: 'none' } is the Expo Router-safe way to do this.
-  const hidden = { tabBarItemStyle: { display: 'none' as const } };
-
   if (!userRole) {
     return (
       <View style={tabStyles.loadingScreen} accessibilityLabel="Loading account">
@@ -131,86 +127,92 @@ export default function TabsLayout() {
         tabBarShowLabel: false,
       }}
     >
+      {/* Role guards exclude unavailable routes, including incoming deep links. */}
       {/* ── Home (monitored person check-in dashboard) ──────────────────── */}
-      <Tabs.Screen
-        name="index"
-        options={{
-          ...(!isMember ? hidden : {}),
-          tabBarIcon: ({ focused }) => (
-            <TabIcon
-              name="home-outline"
-              nameFocused="home"
-              label="Home"
-              focused={focused}
-            />
-          ),
-        }}
-      />
+      <Tabs.Protected guard={isMember}>
+        <Tabs.Screen
+          name="index"
+          options={{
+            tabBarIcon: ({ focused }) => (
+              <TabIcon
+                name="home-outline"
+                nameFocused="home"
+                label="Home"
+                focused={focused}
+              />
+            ),
+          }}
+        />
+      </Tabs.Protected>
 
       {/* ── Watching (caregiver dashboard) ─────────────────────────────── */}
-      <Tabs.Screen
-        name="caregiver-home"
-        options={{
-          ...(!isCaregiver ? hidden : {}),
-          tabBarIcon: ({ focused }) => (
-            <TabIcon
-              name="eye-outline"
-              nameFocused="eye"
-              label="Watching"
-              focused={focused}
-            />
-          ),
-        }}
-      />
+      <Tabs.Protected guard={isCaregiver}>
+        <Tabs.Screen
+          name="caregiver-home"
+          options={{
+            tabBarIcon: ({ focused }) => (
+              <TabIcon
+                name="eye-outline"
+                nameFocused="eye"
+                label="Watching"
+                focused={focused}
+              />
+            ),
+          }}
+        />
+      </Tabs.Protected>
 
       {/* ── Alerts (caregiver) ─────────────────────────────────────────── */}
-      <Tabs.Screen
-        name="alerts"
-        options={{
-          ...(!isCaregiver ? hidden : {}),
-          tabBarIcon: ({ focused }) => (
-            <TabIcon
-              name="notifications-outline"
-              nameFocused="notifications"
-              label="Alerts"
-              focused={focused}
-              badge={caregiverAlertCount}
-            />
-          ),
-        }}
-      />
+      <Tabs.Protected guard={isCaregiver}>
+        <Tabs.Screen
+          name="alerts"
+          options={{
+            tabBarIcon: ({ focused }) => (
+              <TabIcon
+                name="notifications-outline"
+                nameFocused="notifications"
+                label="Alerts"
+                focused={focused}
+                badge={caregiverAlertCount}
+              />
+            ),
+          }}
+        />
+      </Tabs.Protected>
 
       {/* ── Messages ───────────────────────────────────────────────────── */}
-      <Tabs.Screen
-        name="messages"
-        options={{
-          ...(!isMember ? hidden : {}),
-          tabBarIcon: ({ focused }) => (
-            <TabIcon
-              name="heart-circle-outline"
-              nameFocused="heart-circle"
-              label="Messages"
-              focused={focused}
-            />
-          ),
-        }}
-      />
+      <Tabs.Protected guard={isMember}>
+        <Tabs.Screen
+          name="messages"
+          options={{
+            tabBarIcon: ({ focused }) => (
+              <TabIcon
+                name="heart-circle-outline"
+                nameFocused="heart-circle"
+                label="Messages"
+                focused={focused}
+              />
+            ),
+          }}
+        />
+      </Tabs.Protected>
 
       {/* ── Circle / Contacts ──────────────────────────────────────────── */}
-      <Tabs.Screen
-        name="contacts"
-        options={{
-          ...(isCaregiver ? hidden : {}),
-          tabBarIcon: ({ focused }) => (
-            <TabIcon
-              name="people-outline"
-              nameFocused="people"
-              label="Circle"
-              focused={focused}
-            />
-          ),
-        }}
-      />
+      <Tabs.Protected guard={isMember}>
+        <Tabs.Screen
+          name="contacts"
+          options={{
+            tabBarIcon: ({ focused }) => (
+              <TabIcon
+                name="people-outline"
+                nameFocused="people"
+                label="Circle"
+                focused={focused}
+              />
+            ),
+          }}
+        />
+      </Tabs.Protected>
 
       {/* ── Settings ───────────────────────────────────────────────────── */}
       <Tabs.Screen

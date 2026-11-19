@@ -1,0 +1,70 @@
+{
+  "functions": [
+    {
+      "id": "7105c0a1-1d47-477c-8904-2fbbefabc2ca",
+      "slug": "send-caregiver-invite",
+      "name": "send-caregiver-invite",
+      "status": "ACTIVE",
+      "version": 18,
+      "created_at": 1792038978210,
+      "updated_at": 1792393621309,
+      "verify_jwt": true,
+      "import_map": false,
+      "entrypoint_path": "file:///tmp/user_fn_ezejtcwknwstlrtuhsus_7105c0a1-1d47-477c-8904-2fbbefabc2ca_13/source/supabase/functions/send-caregiver-invite/index.ts",
+      "ezbr_sha256": "4dad3488de7a13f14af0eb3f386564658335296ccfe6fa8b445f256f6a5a1bdd"
+    },
+    {
+      "id": "507cd0c5-e2c3-44ed-b69b-15f353c22315",
+      "slug": "check-missed-checkins",
+      "name": "check-missed-checkins",
+      "status": "ACTIVE",
+      "version": 15,
+      "created_at": 1792132863915,
+      "updated_at": 1792853413532,
+      "verify_jwt": false,
+      "import_map": false,
+      "entrypoint_path": "file:///tmp/user_fn_ezejtcwknwstlrtuhsus_507cd0c5-e2c3-44ed-b69b-15f353c22315_15/source/supabase/functions/check-missed-checkins/index.ts",
+      "ezbr_sha256": "53cd2453c07063bcff83793017f8113f365ab79d6d8c4679b842eba300858a64"
+    },
+    {
+      "id": "4cc861f8-ca77-41ea-ad8b-57c7dbd93625",
+      "slug": "request-password-reset",
+      "name": "request-password-reset",
+      "status": "ACTIVE",
+      "version": 5,
+      "created_at": 1792472597492,
+      "updated_at": 1792472597492,
+      "verify_jwt": false,
+      "import_map": false,
+      "entrypoint_path": "file:///tmp/user_fn_ezejtcwknwstlrtuhsus_4cc861f8-ca77-41ea-ad8b-57c7dbd93625_1/source/supabase/functions/request-password-reset/index.ts",
+      "ezbr_sha256": "0ee40d53039be32497126bf2209d15982ed1820803c6b848409191baaee58919"
+    },
+    {
+      "id": "987ba21a-341b-4ae7-bd4a-644248b70630",
+      "slug": "verify-password-reset-otp",
+      "name": "verify-password-reset-otp",
+      "status": "ACTIVE",
+      "version": 5,
+      "created_at": 1792472617894,
+      "updated_at": 1792472617894,
+      "verify_jwt": false,
+      "import_map": false,
+      "entrypoint_path": "file:///tmp/user_fn_ezejtcwknwstlrtuhsus_987ba21a-341b-4ae7-bd4a-644248b70630_1/source/supabase/functions/verify-password-reset-otp/index.ts",
+      "ezbr_sha256": "6ecd67d602db6a1b37789449efbc666194f6675f428a8d75a3ecb489cd8aa364"
+    },
+    {
+      "id": "3ea227c4-0e45-4b0a-85d5-19b3b8c42281",
+      "slug": "complete-password-reset",
+      "name": "complete-password-reset",
+      "status": "ACTIVE",
+      "version": 5,
+      "created_at": 1792472631498,
+      "updated_at": 1792472631498,
+      "verify_jwt": false,
+      "import_map": false,
+      "entrypoint_path": "file:///tmp/user_fn_ezejtcwknwstlrtuhsus_3ea227c4-0e45-4b0a-85d5-19b3b8c42281_1/source/supabase/functions/complete-password-reset/index.ts",
+      "ezbr_sha256": "f8f4e0ddd2d59f908fd7584f0a9743b78f86a77e8afebe65ba5f95221192f9ed"
+    }
+  ],
+  "message": ""
+}

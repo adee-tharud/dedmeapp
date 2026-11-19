@@ -1,0 +1,27 @@
+{
+  "postgres": "PostgreSQL 17.11 on aarch64-unknown-linux-gnu, compiled by gcc (GCC) 15.2.0, 64-bit",
+  "profiles": 1,
+  "auth_users": 1,
+  "auth_identities": 1,
+  "messages": 2,
+  "active_messages": 2,
+  "caregivers": 1,
+  "check_ins": 1,
+  "reset_flows": 0,
+  "pending_deletions": 0,
+  "rls_tables": 11,
+  "unvalidated_constraints": 0,
+  "active_cron_jobs": 1,
+  "cron_history_bytes": 2392064,
+  "anon_reset_prepare": false,
+  "auth_delete_prepare": false,
+  "service_reset_prepare": true,
+  "legacy_reset_enabled": false,
+  "auth_reset_table_read": false,
+  "confirmation_fk": "FOREIGN KEY (caregiver_user_id) REFERENCES auth.users(id) ON DELETE SET NULL",
+  "migrations": [
+    "20261113060541",
+    "20261113071800",
+    "20261113080433"
+  ]
+}
