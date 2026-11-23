@@ -2,6 +2,13 @@ purpose:
   stands_in_for: Resend POST /emails, using synthetic recipients and a local idempotency store.
   unblocks: Verification of welfare-check alerts, caregiver invitation reminders, fixed 48-hour message scheduling, and failure recovery without sending email.
 assumptions:
+  - id: delivery-paused-until-replacement-welfare-check
+    status: supported
+    claim: A Stage 3 event whose last connected caregiver is lost cannot send a secret message. An accepted replacement gets a fresh welfare check.
+    reason: The delivery claim requires a connected caregiver from its current welfare check. The worker creates a new event for the replacement before evaluating delivery.
+    verification: On 2026-11-23, all 17 message-delivery tests passed. The simulation intercepted 29 provider and control requests with zero passthrough. The overdue worker made zero send requests during the hold. After adding a connected caregiver, it sent one welfare-check email to that caregiver while the secret message stayed active. Database tests separately covered accepting a pending invitation, the new deadline, and resumed eligibility after an emergency response.
+    source: tests/message-delivery.test.mjs; tests/database-security.test.mjs; supabase/migrations/20261123142222_require_caregiver_for_secret_messages.sql; postman/mocks/resend-delivery/default.js
+    updated_at: "2026-11-23"
   - id: invitation-reminder-schedule-and-retry
     status: supported
     claim: The worker sends caregiver reminders after 24 and 48 hours and an inviter update after 48 hours, using a stable provider key per reminder.

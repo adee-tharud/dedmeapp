@@ -7,6 +7,7 @@ import {
   ScrollView,
   ActivityIndicator,
   Alert,
+  Modal,
 } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,21 +17,17 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { useCaregivers, useResendCaregiverInvite, useCancelCaregiverInvite, useRevokeCaregiver } from '@/features/contacts';
 import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
 import { avatarInitial } from '@/utils';
+import { Button } from '@/components/ui/Button';
 
 const RESEND_COOLDOWN_MS = 60 * 1000;
 
 // ── Link status config ───────────────────────────────────────────────────────
-// We now have THREE distinct states for a caregiver row:
-//   1. accepted + caregiver_user_id set  → they have the app and are linked
-//   2. accepted + caregiver_user_id null → accepted via email, no app yet (legacy)
-//   3. pending                           → invite sent, waiting for them to act
-
 function getLinkStatus(caregiver: { status: string; caregiver_user_id: string | null }) {
   if (caregiver.status === 'accepted' && caregiver.caregiver_user_id) {
     return { bg: colors.surface.caregiver, text: colors.surface.caregiverText, label: 'APP LINKED', icon: 'phone-portrait-outline' as const };
   }
   if (caregiver.status === 'accepted') {
-    return { bg: colors.surface.success, text: colors.surface.successDark, label: 'CONNECTED', icon: 'checkmark-circle-outline' as const };
+    return { bg: colors.surface.warningSubtle, text: colors.surface.warningDark, label: 'UNLINKED', icon: 'person-outline' as const };
   }
   return { bg: colors.surface.warningSubtle, text: colors.surface.warningDark, label: 'PENDING', icon: 'mail-outline' as const };
 }
@@ -79,6 +76,8 @@ export default function ContactsScreen() {
   const { user } = useAuth();
   const userId = user?.id ?? '';
   const [currentTime, setCurrentTime] = React.useState(() => Date.now());
+  const [removingCaregiverId, setRemovingCaregiverId] = React.useState<string | null>(null);
+  const circleScroll = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   // ✅ Real data from Supabase via hook layer
   const { data: caregivers, isLoading, isFetching, isError, refetch } = useCaregivers(userId, 0);
@@ -88,6 +87,11 @@ export default function ContactsScreen() {
   const countKnown = !!user && caregivers !== undefined && !isLoading && !isError;
   const caregiverCount = caregivers?.length ?? 0;
   const atCapacity = countKnown && caregiverCount >= ACCOUNT_LIMITS.caregivers;
+  const removingCaregiver = caregivers?.find(caregiver => caregiver.id === removingCaregiverId);
+  const isLastAcceptedCaregiver = !!removingCaregiver?.caregiver_user_id && !caregivers?.some(
+    caregiver => caregiver.id !== removingCaregiverId && caregiver.status === 'accepted' && !!caregiver.caregiver_user_id,
+  );
+  const hasPendingInvite = caregivers?.some(caregiver => caregiver.status === 'pending');
   const hasActiveResendCooldown = caregivers?.some(
     (caregiver) => caregiver.status === 'pending'
       && getResendCooldownSeconds(caregiver.last_invite_sent_at, currentTime) > 0,
@@ -111,6 +115,7 @@ export default function ContactsScreen() {
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView
+        ref={circleScroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
@@ -209,13 +214,7 @@ export default function ContactsScreen() {
                           accessibilityRole="button"
                           accessibilityLabel={`Remove ${caregiver.name} from your circle`}
                           disabled={revokeMutation.isPending}
-                          onPress={() => Alert.alert('Remove caregiver?',
-                            `${caregiver.name} will lose access to your check-ins and future welfare requests. This also records a check-in and cancels your current unsent safety cycle. Messages already processing may not be recalled.`, [
-                              { text: 'Keep caregiver', style: 'cancel' },
-                              { text: 'Remove', style: 'destructive', onPress: () => revokeMutation.mutate(caregiver.id, {
-                                onError: error => Alert.alert('Could not remove caregiver', error.message),
-                              }) },
-                            ])}
+                          onPress={() => setRemovingCaregiverId(caregiver.id)}
                         >
                           <Text style={styles.resendBtnText}>{revokeMutation.isPending && revokeMutation.variables === caregiver.id ? 'Removing…' : 'Remove caregiver'}</Text>
                         </TouchableOpacity>
@@ -342,12 +341,65 @@ export default function ContactsScreen() {
           </View>
         </View>
       </ScrollView>
+      {removingCaregiver && (
+        <Modal transparent animationType="fade" visible onRequestClose={() => setRemovingCaregiverId(null)}>
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalCard} accessibilityViewIsModal>
+              <Text style={styles.modalTitle}>Remove {removingCaregiver.name}?</Text>
+              <Text style={styles.modalCopy}>
+                {isLastAcceptedCaregiver
+                  ? 'Removing your last connected caregiver pauses secret-message delivery. It can resume after a replacement accepts and gets a welfare check.'
+                  : 'This caregiver will lose access to your check-ins and future welfare requests. If they are your last connected caregiver, secret-message delivery will pause.'}
+                {' Removing a caregiver also resets your current safety cycle.'}
+              </Text>
+              {isLastAcceptedCaregiver && (!atCapacity || hasPendingInvite) && (
+                <Button
+                  label={hasPendingInvite ? 'View pending invitation' : 'Invite a replacement'}
+                  onPress={() => {
+                    setRemovingCaregiverId(null);
+                    if (hasPendingInvite) circleScroll.current?.scrollToEnd();
+                    else router.push('/invite-caregiver');
+                  }}
+                />
+              )}
+              <Button
+                label="Remove caregiver"
+                variant="danger"
+                onPress={() => {
+                  setRemovingCaregiverId(null);
+                  revokeMutation.mutate(removingCaregiver.id, {
+                    onError: error => Alert.alert('Could not remove caregiver', error.message),
+                  });
+                }}
+              />
+              <Button label="Keep caregiver" variant="ghost" onPress={() => setRemovingCaregiverId(null)} />
+            </View>
+          </View>
+        </Modal>
+      )}
     </SafeAreaView>
   );
 }
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    padding: spacing[5],
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: radii.xl,
+    backgroundColor: colors.white,
+    padding: spacing[5],
+    gap: spacing[3],
+  },
+  modalTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.bold, color: colors.brand[900] },
+  modalCopy: { fontSize: fontSizes.sm, color: colors.grey[700], lineHeight: 21 },
   safe: { flex: 1, backgroundColor: colors.sky.bg },
 
   // Scroll

@@ -12,7 +12,7 @@ import {
 import { ACCOUNT_LIMITS, AccountLimitError } from '@/features/limits/account-limits';
 import { useDraftStore } from './messages.draft.store';
 
-type MessageInput = Omit<CreateMessageInput, 'userId'>;
+type MessageInput = Omit<CreateMessageInput, 'userId'> & { activate: boolean };
 type SaveStage = 'saving' | 'activating' | 'verifying';
 
 /** Coordinates the composer UI using the existing message service operations. */
@@ -23,7 +23,7 @@ export function useSaveAndActivateMessage(userId: string) {
   const [stage, setStage] = useState<SaveStage>('saving');
 
   const mutation = useMutation({
-    mutationFn: async (input: MessageInput): Promise<DecryptedMessage> => {
+    mutationFn: async ({ activate, ...input }: MessageInput): Promise<DecryptedMessage> => {
       if (!userId) throw new Error('Please sign in before saving your message.');
       const generation = useDraftStore.getState().generation;
       const assertCurrentAccount = () => {
@@ -54,18 +54,21 @@ export function useSaveAndActivateMessage(userId: string) {
         savedDraft.current = { userId, id, generation };
         setSavedMessage({ userId, id, generation });
         queryClient.setQueryData(messageKeys.detail(id, userId), draft);
+        if (!activate) return draft;
       }
 
-      setStage('activating');
-      await activateMessage(id, userId);
-      assertCurrentAccount();
+      if (activate) {
+        setStage('activating');
+        await activateMessage(id, userId);
+        assertCurrentAccount();
+      }
 
       // The existing activation service can return without changing a row.
       // Read back the server state before claiming that activation succeeded.
       setStage('verifying');
       const message = await fetchMessage(id, userId);
       assertCurrentAccount();
-      if (!['active', 'sending', 'sent'].includes(message.status)) {
+      if (activate && !['active', 'sending', 'sent'].includes(message.status)) {
         throw new Error('Message activation could not be confirmed.');
       }
 

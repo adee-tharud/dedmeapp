@@ -55,7 +55,7 @@ export default function Step5Screen() {
             <View style={styles.privacyCopy}>
               <Text style={styles.privacyTitle}>Private until it’s needed</Text>
               <Text style={styles.privacyText}>
-                It stays private unless your complete check-in plan finishes without an answer.
+                Your check-in plan includes a welfare check with your connected caregivers before your message can be released.
               </Text>
             </View>
           </View>

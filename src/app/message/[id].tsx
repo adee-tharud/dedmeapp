@@ -32,11 +32,13 @@ import { avatarInitial, formatRelativeDate } from '@/utils';
 import { Button } from '@/components/ui/Button';
 import { BackButton } from '@/components/common';
 import { messageTimingDescription, messageTimingLabel } from '@/features/messages/messages.timing';
+import { canActivateMessage, useMessageReadiness } from '@/features/messages/message-readiness';
+import { MessageReadinessNotice } from '@/components/messages/MessageReadinessNotice';
 
 // ── Status configurations ─────────────────────────────────────────────────────
 
 const STATUS_CONFIG: Record<
-  'draft' | 'active' | 'sending' | 'sent',
+  'draft' | 'active' | 'sending' | 'sent' | 'paused',
   { bg: string; text: string; label: string; icon: keyof typeof Ionicons.glyphMap }
 > = {
   active: {
@@ -44,6 +46,12 @@ const STATUS_CONFIG: Record<
     text: colors.surface.successDark,
     label: 'ACTIVE',
     icon: 'shield-checkmark',
+  },
+  paused: {
+    bg: colors.surface.warningSubtle,
+    text: colors.surface.warningDark,
+    label: 'PAUSED',
+    icon: 'pause-circle-outline',
   },
   draft: {
     bg: colors.surface.draft,
@@ -83,10 +91,12 @@ export default function MessageDetailScreen() {
     error,
     refetch,
   } = useMessage(id ?? '', userId);
+  const readiness = useMessageReadiness(userId);
+  const canActivate = !readiness.isError && canActivateMessage(readiness.data);
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await refetch();
+    await Promise.all([refetch(), readiness.refetch()]);
     setRefreshing(false);
   };
 
@@ -108,11 +118,11 @@ export default function MessageDetailScreen() {
   };
 
   const handleActivate = () => {
-    if (!id || !message) return;
+    if (!id || !message || !canActivate) return;
 
     Alert.alert(
       'Activate Message',
-      `Are you sure you want to activate this message for ${message.recipient_name}? It will be scheduled for delivery if your check-in ever lapses.`,
+      `If you miss your check-ins, PearTap may send this message to ${message.recipient_name} after a welfare check. Once sent, it cannot be recalled.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -125,6 +135,7 @@ export default function MessageDetailScreen() {
               },
               onError: (err) => {
                 Alert.alert('Activation Failed', err.message || 'Please try again.');
+                void readiness.refetch();
               },
             });
           },
@@ -201,7 +212,8 @@ export default function MessageDetailScreen() {
     );
   }
 
-  const status = STATUS_CONFIG[message.status] ?? STATUS_CONFIG.draft;
+  const paused = message.status === 'active' && !!readiness.data && !canActivateMessage(readiness.data);
+  const status = STATUS_CONFIG[paused ? 'paused' : message.status] ?? STATUS_CONFIG.draft;
   const isFailedDecryption = message.body === '[Message could not be decrypted]';
   const delayHours = message.delivery_delay_hours ?? 0;
   const timingDescription = messageTimingDescription(delayHours);
@@ -260,7 +272,7 @@ export default function MessageDetailScreen() {
           </View>
           <Text style={styles.infoCardBody}>{messageTimingLabel(delayHours)}</Text>
           <Text style={styles.infoCardBody}>{timingDescription}</Text>
-          {message.status === 'active' && message.delivery_due_at && (
+          {message.status === 'active' && !paused && message.delivery_due_at && (
             <Text style={styles.timestampText}>
               Scheduled for {new Date(message.delivery_due_at).toLocaleString()}. Delivery is checked about every 15 minutes.
             </Text>
@@ -326,11 +338,15 @@ export default function MessageDetailScreen() {
         {/* ── Actions ─────────────────────────────────────────────────────── */}
         {message.status === 'draft' ? (
           <View style={styles.actionsContainer}>
+            <MessageReadinessNotice readiness={readiness.data} mode="activation" />
+            {readiness.isError && (
+              <Button label="Retry checking activation requirements" variant="outline" onPress={() => { void readiness.refetch(); }} />
+            )}
             <Button
               label={activateMutation.isPending ? 'Activating…' : 'Activate Message'}
               onPress={handleActivate}
               loading={activateMutation.isPending}
-              disabled={activateMutation.isPending || deleteMutation.isPending}
+              disabled={!canActivate || activateMutation.isPending || deleteMutation.isPending}
             />
 
             <TouchableOpacity
@@ -350,14 +366,16 @@ export default function MessageDetailScreen() {
               )}
             </TouchableOpacity>
           </View>
-        ) : (
+        ) : paused ? (
+          <MessageReadinessNotice readiness={readiness.data} mode="paused" />
+        ) : message.status === 'active' ? (
           <View style={styles.activeNotice}>
             <Ionicons name="checkmark-circle" size={16} color={colors.success} />
             <Text style={styles.activeNoticeText}>
-              This message is active and armed for posthumous delivery.
+              This message is active. A welfare check can release it if you miss your check-ins.
             </Text>
           </View>
-        )}
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );

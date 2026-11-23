@@ -9,8 +9,9 @@
  *  3. For each overdue user, determine escalation stage using escalation_events (Gap 3).
  *  4. Stage 1 – Push reminder to monitored person (Gap 2).
  *  5. Stage 2 – Second push to monitored person (Gap 2).
- *  6. Stage 3 – Open the welfare check and alert its caregivers by push and email.
- *               Messages are NOT delivered immediately — caregivers have 36 h to respond.
+ *  6. Stage 3 – Open a welfare check with connected caregivers and alert them
+ *               by push and email. If the whole roster disconnects, a
+ *               replacement caregiver receives a fresh 36-hour window.
  *  7. processStage3Pending – On each subsequent cron tick:
  *       a. An emergency response or timeout schedules each active message.
  *          Standard messages send now; longer-wait messages send 48 hours later.
@@ -27,7 +28,7 @@
  *    against the SERVICE_ROLE_KEY secret (pg_cron is configured to send it).
  *
  * Deployment:
- *   Apply the welfare_check_emails and caregiver_invitation_reminders migrations first.
+ *   Apply the database migrations before deploying this worker.
  *   supabase functions deploy check-missed-checkins --no-verify-jwt
  *
  * Secrets required:
@@ -512,23 +513,22 @@ async function fireStage3(
   // deno-lint-ignore no-explicit-any
   supabase: any,
   user: OverdueUser,
-  stage2EventId: string,
+  previousEventId: string,
   resendApiKey: string | null,
   fromEmail: string,
 ): Promise<boolean> {
-  console.log(`[check-missed-checkins] Firing Stage 3 (welfare-check gate) for user ${user.user_id}`);
-
   const displayName = user.name?.trim() || 'Someone in your circle';
 
   // The database trigger commits the event and full caregiver roster together.
   // A failed roster insert rolls back the event, allowing a clean retry.
   const { data: eventId, error: evtError } = await supabase.rpc('open_welfare_check', {
-    p_stage_2_event_id: stage2EventId,
+    p_stage_2_event_id: previousEventId,
   });
   if (evtError) {
     console.error(`[check-missed-checkins] Stage 3 creation failed for ${user.user_id}:`, evtError.message);
   }
   if (evtError || !eventId) return false;
+  console.log(`[check-missed-checkins] Opened a welfare check for user ${user.user_id}`);
 
   const { data: caregivers, error: rosterError } = await supabase
     .from('caregiver_confirmations')
@@ -748,14 +748,15 @@ async function processStage3Pending(
   }
 
   const rows = (confirmations ?? []) as CaregiverConfirmation[];
+  // An older event may have opened without a roster. A connected caregiver
+  // must be assigned a new welfare check before it can advance.
+  if (rows.length === 0) return false;
+
   const now  = new Date();
 
   const hasNotOkay = rows.some(r => r.status === 'person_not_okay');
-  const allOkay = rows.length > 0 && rows.every(r => r.status === 'person_okay');
-  // Deadline: use the minimum deadline_at across all rows
-  const deadline = rows.length > 0
-    ? new Date(Math.min(...rows.map(r => new Date(r.deadline_at).getTime())))
-    : now;
+  const allOkay = rows.every(r => r.status === 'person_okay');
+  const deadline = new Date(Math.min(...rows.map(r => new Date(r.deadline_at).getTime())));
 
   const claimOutcome = async (intendedOutcome: 'delivered' | 'resolved'): Promise<boolean> => {
     const { data, error } = await supabase.rpc('claim_stage_3_outcome', {
@@ -801,16 +802,6 @@ async function processStage3Pending(
     await completeOutcome(delivered ? 'delivered' : 'failed');
     return delivered;
   };
-
-  // No confirmation rows may mean there were no caregivers, or that setup is
-  // incomplete. The database transaction distinguishes those cases and only
-  // permits immediate delivery when there are truly no accepted caregivers.
-  if (rows.length === 0) {
-    console.warn(
-      `[check-missed-checkins] No confirmation rows for ${user.user_id}; evaluating an atomic delivery claim.`,
-    );
-    return await deliverClaimedMessages();
-  }
 
   // ── Priority 1: Emergency response → process per-message schedules ─────────
   if (hasNotOkay) {
@@ -1220,6 +1211,7 @@ async function processOverdueUser(
 
   // stage_3 = confirmation gate open — delegate to processStage3Pending each tick
   if (latestEvent.stage === 'stage_3') {
+    if (await fireStage3(supabase, user, latestEvent.id, resendApiKey, fromEmail)) return true;
     return await processStage3Pending(
       supabase,
       user,

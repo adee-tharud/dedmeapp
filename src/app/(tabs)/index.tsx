@@ -25,6 +25,8 @@ import { formatReminderTime } from '@/features/settings';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useProfile } from '@/features/auth';
 import { useLatestCheckIn, useRecordCheckIn, isCheckInDue, isCheckedInToday } from '@/features/checkin';
+import { useMessageReadiness } from '@/features/messages/message-readiness';
+import { MessageReadinessNotice } from '@/components/messages/MessageReadinessNotice';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const OUTER_RING_SIZE = Math.min(SCREEN_WIDTH * 0.68, 252);
@@ -42,6 +44,7 @@ export default function HomeScreen() {
   // ── Data fetching — via hook layer, never raw service calls ───────────────
   const { data: profile }       = useProfile();
   const { data: latestCheckIn, isLoading: isCheckInLoading } = useLatestCheckIn(userId);
+  const readiness = useMessageReadiness(userRole === 'user' ? userId : '');
   useEffect(() => {
     if (userRole === 'caregiver') {
       router.replace('/(tabs)/caregiver-home');
@@ -50,7 +53,8 @@ export default function HomeScreen() {
 
   // ── Derived state ──────────────────────────────────────────────────────────
   const displayName      = profile?.name?.trim().split(' ')[0] ?? null;
-  const checkedIn        = isCheckedInToday(latestCheckIn?.checked_in_at);
+  const checkedIn        = isCheckedInToday(latestCheckIn?.checked_in_at)
+    && (latestCheckIn?.member_initiated !== false || readiness.data?.has_checked_in !== false);
   const frequencyDays    = profile?.check_in_frequency_days ?? 1;
   const checkInDue       = isCheckInDue(
     latestCheckIn?.checked_in_at,
@@ -142,6 +146,8 @@ export default function HomeScreen() {
           <Text style={styles.heroTitle}>A little moment{'\n'}for yourself.</Text>
           <Text style={styles.heroSubtitle}>{userGreeting}</Text>
         </View>
+
+        <MessageReadinessNotice readiness={readiness.data} mode="caregiver" />
 
         {/* ── Central Circular Button Widget ──────────────────────────────── */}
         <View style={styles.widgetWrapper}>

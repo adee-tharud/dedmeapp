@@ -5,8 +5,9 @@
  * already registered) instead of always navigating forward on submit.
  * Security Guide §7: validate email properly with Zod, not .length > 0.
  */
-import React, { useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   TouchableOpacity,
@@ -15,7 +16,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Input } from '../../components/ui/Input';
@@ -41,12 +42,22 @@ export default function SignUpScreen() {
   const [password, setPassword] = useState('');
   const [error, setError]       = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const submission = useRef<'idle' | 'creating' | 'openingOtp'>('idle');
+
+  useFocusEffect(useCallback(() => {
+    // Returning from verification should restore the button for another try.
+    if (submission.current === 'openingOtp') {
+      submission.current = 'idle';
+      setIsLoading(false);
+    }
+  }, []));
 
   /** Derive the disabled state from Zod so the button rule matches the submit rule. */
   const parseResult = signUpSchema.safeParse({ name, email, password });
   const isFormValid = parseResult.success;
 
   const handleCreate = async () => {
+    if (submission.current !== 'idle') return;
     setError('');
 
     // Client-side Zod validation (UX convenience — server also validates)
@@ -56,49 +67,30 @@ export default function SignUpScreen() {
       return;
     }
 
+    submission.current = 'creating';
     setIsLoading(true);
     try {
       // If this device already has a valid unconfirmed registration for the
       // same address, resume it instead of issuing another signup request.
       // That keeps the original OTP usable after an interrupted flow.
       const pendingSignup = await getPendingSignup(result.data.email);
-      if (pendingSignup) {
-        router.push({
-          pathname: '/(auth)/verify-otp',
-          params: {
-            email: result.data.email,
-            context: 'signup',
-            userId: pendingSignup.userId,
-          },
-        });
-        return;
-      }
+      const userId = pendingSignup?.userId ?? (await signUp(result.data)).user?.id;
+      if (!userId) throw new Error('Account could not be created. Please try again.');
 
-      const data = await signUp(result.data);
-
-      if (data.user) {
-        // Navigate to OTP verification screen so the user enters the 6-digit code
-        router.push({
-          pathname: '/(auth)/verify-otp',
-          params: {
-            email: result.data.email,
-            context: 'signup',
-            userId: data.user.id,
-          },
-        });
-      } else {
-        // Unexpected: no user and no error — surface clearly.
-        setError('Account could not be created. Please try again.');
-      }
+      submission.current = 'openingOtp';
+      router.push({
+        pathname: '/(auth)/verify-otp',
+        params: { email: result.data.email, context: 'signup', userId },
+      });
     } catch (err: unknown) {
+      submission.current = 'idle';
+      setIsLoading(false);
       // Surface the real Supabase error message (§4: never fake success on failure)
       if (err instanceof Error) {
         setError(err.message);
       } else {
         setError('Something went wrong. Please try again.');
       }
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -191,7 +183,9 @@ export default function SignUpScreen() {
             disabled={!isFormValid || isLoading}
             accessibilityRole="button"
             accessibilityLabel="Create account"
+            accessibilityState={{ busy: isLoading, disabled: !isFormValid || isLoading }}
           >
+            {isLoading && <ActivityIndicator size="small" color={colors.white} />}
             <Text style={styles.btnText}>
               {isLoading ? 'Creating account…' : 'Create account'}
             </Text>
@@ -330,6 +324,8 @@ const styles = StyleSheet.create({
 
   // Button
   btn: {
+    flexDirection: 'row',
+    gap: spacing[2],
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.brand[600],

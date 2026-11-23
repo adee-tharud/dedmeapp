@@ -26,6 +26,8 @@ import { useMessages, useMessageCount } from '@/features/messages';
 import type { DecryptedMessage } from '@/features/messages';
 import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
 import { formatRelativeDate, bodyPreview, avatarInitial } from '@/utils';
+import { useMessageReadiness, canActivateMessage } from '@/features/messages/message-readiness';
+import { MessageReadinessNotice } from '@/components/messages/MessageReadinessNotice';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -60,6 +62,9 @@ export default function MessagesScreen() {
 
   // ✅ Uses useMessages hook — no raw service call in the screen
   const { data: messages, isLoading, isError, refetch } = useMessages(userId);
+  const readiness = useMessageReadiness(userId);
+  const deliveryPaused = !!readiness.data && !canActivateMessage(readiness.data);
+  const hasPausedMessages = deliveryPaused && !!messages?.some(message => message.status === 'active');
   const messageCount = useMessageCount(userId);
   const countKnown = !!user && messageCount.data !== undefined && !messageCount.isError;
   const atCapacity = countKnown && messageCount.data >= ACCOUNT_LIMITS.secretMessages;
@@ -103,6 +108,8 @@ export default function MessagesScreen() {
             Private messages and instructions for the people you choose.
           </Text>
         </View>
+
+        <MessageReadinessNotice readiness={readiness.data} mode={hasPausedMessages ? 'paused' : 'caregiver'} />
 
         <View style={styles.allowanceBlock}>
           <Text style={styles.allowanceText}>You can store up to {ACCOUNT_LIMITS.secretMessages} secret messages.</Text>
@@ -167,14 +174,17 @@ export default function MessagesScreen() {
         {!isLoading && !isError && (messages?.length ?? 0) > 0 && (
           <View style={styles.cardList}>
             {(messages as DecryptedMessage[]).map((msg, i) => {
-              const s = STATUS_STYLES[msg.status];
+              const status = msg.status === 'active' && deliveryPaused ? 'paused' : msg.status;
+              const s = status === 'paused'
+                ? { bg: colors.surface.warningSubtle, text: colors.surface.warningDark, label: 'PAUSED' }
+                : STATUS_STYLES[status];
               const av = avatarColors(i);
               return (
                 <TouchableOpacity
                   key={msg.id}
                   style={styles.card}
                   activeOpacity={0.85}
-                  accessibilityLabel={`Message for ${msg.recipient_name}, ${msg.status}`}
+                  accessibilityLabel={`Message for ${msg.recipient_name}, ${status}`}
                   accessibilityRole="button"
                   onPress={() => router.push({ pathname: '/message/[id]', params: { id: msg.id } })}
                 >

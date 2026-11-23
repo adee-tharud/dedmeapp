@@ -14,6 +14,8 @@ import { Button } from '@/components/ui/Button';
 import { BackButton } from '@/components/common';
 import { useDraftStore } from '@/features/messages';
 import { useSaveAndActivateMessage } from '@/features/messages/useSaveAndActivateMessage';
+import { canActivateMessage, useMessageReadiness } from '@/features/messages/message-readiness';
+import { MessageReadinessNotice } from '@/components/messages/MessageReadinessNotice';
 import { messageTimingDescription, messageTimingLabel } from '@/features/messages/messages.timing';
 import { useAuth } from '@/features/auth/AuthContext';
 import { ACCOUNT_LIMITS, AccountLimitError } from '@/features/limits/account-limits';
@@ -52,7 +54,10 @@ export default function Step4Screen() {
   const { recipientName, recipientEmail, recipientPhone, body, timing, confirmed, setConfirmed, reset } = useDraftStore();
   const { user } = useAuth();
 
-  const saveAndActivate = useSaveAndActivateMessage(user?.id ?? '');
+  const userId = user?.id ?? '';
+  const readiness = useMessageReadiness(userId);
+  const canActivate = !readiness.isError && canActivateMessage(readiness.data);
+  const saveAndActivate = useSaveAndActivateMessage(userId);
   const submissionInFlight = useRef(false);
   const editingLocked = saveAndActivate.isPending || !!saveAndActivate.savedMessageId;
   const progressLabel = saveAndActivate.stage === 'saving'
@@ -67,11 +72,12 @@ export default function Step4Screen() {
   const bodyPreview =
     body.length > 60 ? `"${body.slice(0, 60)}…"` : `"${body}"`;
 
-  const handleActivate = async () => {
-    if (!user || !confirmed || submissionInFlight.current) return;
+  const handleSave = async (activate: boolean) => {
+    if (!user || (activate && (!confirmed || !canActivate)) || submissionInFlight.current) return;
     submissionInFlight.current = true;
     try {
-      await saveAndActivate.mutateAsync({
+      const message = await saveAndActivate.mutateAsync({
+        activate,
         recipientName,
         recipientEmail,
         recipientPhone: recipientPhone || undefined,
@@ -80,9 +86,13 @@ export default function Step4Screen() {
       });
       if (useDraftStore.getState().ownerId !== user.id) return;
       reset(); // Clear only the submitting account's composer.
-      router.replace('/message/new/step-5');
+      if (activate) {
+        router.replace('/message/new/step-5');
+      } else {
+        router.replace({ pathname: '/message/[id]', params: { id: message.id } });
+      }
     } catch {
-      // The hook exposes the failure below and retains the saved draft for retry.
+      if (activate) void readiness.refetch();
     } finally {
       submissionInFlight.current = false;
     }
@@ -129,8 +139,13 @@ export default function Step4Screen() {
           />
         </View>
 
-        {/* ── Confirmation checkbox ─────────────────────────────────────────  */}
-        <TouchableOpacity
+        <MessageReadinessNotice readiness={readiness.data} mode="activation" />
+        {readiness.isPending && <Text style={styles.savingText}>Checking activation requirements…</Text>}
+        {readiness.isError && (
+          <Button label="Retry checking activation requirements" variant="outline" onPress={() => { void readiness.refetch(); }} />
+        )}
+
+        {canActivate && <TouchableOpacity
           style={styles.checkboxRow}
           onPress={() => setConfirmed(!confirmed)}
           disabled={saveAndActivate.isPending}
@@ -146,7 +161,7 @@ export default function Step4Screen() {
             I understand that once this message is sent,{' '}
             <Text style={styles.checkboxBold}>it can&apos;t be recalled.</Text>
           </Text>
-        </TouchableOpacity>
+        </TouchableOpacity>}
 
         {/* ── Error banner ──────────────────────────────────────────────────  */}
         {saveAndActivate.isError ? (
@@ -182,12 +197,24 @@ export default function Step4Screen() {
             <Text style={styles.savingText}>{progressLabel}</Text>
           </View>
         ) : (
-          <Button
-            label={saveAndActivate.savedMessageId ? 'Retry activation' : 'Save and activate'}
-            onPress={handleActivate}
-            disabled={!confirmed || saveAndActivate.isPending || !user}
-            style={[styles.activateBtn, !confirmed && styles.activateBtnDisabled]}
-          />
+          <>
+            {canActivate && (
+              <Button
+                label={saveAndActivate.savedMessageId ? 'Retry activation' : 'Save and activate'}
+                onPress={() => { void handleSave(true); }}
+                disabled={!confirmed || !user}
+                style={[styles.activateBtn, !confirmed && styles.activateBtnDisabled]}
+              />
+            )}
+            {!saveAndActivate.savedMessageId && (
+              <Button
+                label="Save draft"
+                onPress={() => { void handleSave(false); }}
+                variant={canActivate ? 'outline' : 'primary'}
+                disabled={!user}
+              />
+            )}
+          </>
         )}
       </ScrollView>
     </SafeAreaView>

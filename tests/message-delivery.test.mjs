@@ -76,9 +76,13 @@ async function addCaregivers(owner, caregivers) {
 
 async function fixture({ delays = ['longer_wait'], elapsed = '0 hours', caregivers = 1, emergency = false } = {}) {
   const owner = await user();
+  const caregiverIds = await addCaregivers(owner, caregivers);
+  await role('authenticated', owner);
+  await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [owner]);
+  await db.exec('RESET ROLE');
+  await sql("UPDATE check_ins SET checked_in_at=now()-interval '5 days' WHERE user_id=$1", [owner]);
   const ids = [];
   for (const timing of delays) ids.push(await message(owner, timing));
-  const caregiverIds = await addCaregivers(owner, caregivers);
   await role();
   const event = await scalar(`INSERT INTO escalation_events(user_id,stage,created_at)
     VALUES ($1,'stage_3',now()-interval '36 hours'-$2::interval) RETURNING id`, [owner, elapsed]);
@@ -133,7 +137,7 @@ test('48-hour boundary: no early send; exact due time sends; retries preserve du
   assert.equal(await claim(exact), false); // live worker owns event
 });
 
-test('no release before caregiver gate; emergency and no-caregiver paths also honor 48 hours', async () => {
+test('release requires a personal check-in and caregiver, and an emergency honors the 48-hour delay', async () => {
   const pending = await fixture({ elapsed: '-1 hour' });
   assert.equal(await claim(pending), false);
   assert.equal(await scalar('SELECT delivery_due_at FROM messages WHERE id=$1', [pending.ids[0]]), null);
@@ -144,8 +148,14 @@ test('no release before caregiver gate; emergency and no-caregiver paths also ho
   await db.exec('ALTER TABLE caregiver_confirmations ENABLE TRIGGER trg_enforce_caregiver_confirmation_transition');
   assert.equal(await claim(emergency), false);
   assert.equal(await scalar('SELECT delivery_due_at > now()+interval \'46 hours\' FROM messages WHERE id=$1', [emergency.ids[0]]), true);
-  const alone = await fixture({ caregivers: 0, elapsed: '-35 hours' });
-  assert.equal(await claim(alone), false);
+  const legacyEvent = await scalar(`INSERT INTO escalation_events(user_id,stage,created_at)
+    VALUES ($1,'stage_3',now()-interval '37 hours') RETURNING id`, [legacyOwner]);
+  assert.equal(await claim({ event: legacyEvent }), false);
+  await addCaregivers(legacyOwner, 1);
+  const eventWithCaregiver = await scalar(`INSERT INTO escalation_events(user_id,stage,created_at)
+    VALUES ($1,'stage_3',now()-interval '36 hours') RETURNING id`, [legacyOwner]);
+  assert.equal(await claim({ event: eventWithCaregiver }), false);
+  assert.equal(await scalar('SELECT delivery_due_at FROM messages WHERE id=$1', [legacyMessage]), null);
 });
 
 test('mixed timings remain open until the delayed message sends', async () => {
@@ -176,8 +186,12 @@ test('a user check-in cancels waiting delivery and prevents stale worker claims'
   assert.equal((await claimMessage(f)).length, 0);
   assert.equal(await scalar('SELECT delivery_due_at FROM messages WHERE id=$1', [f.ids[0]]), null);
   // A separate safety cycle gets a fresh schedule, never the cancelled due time.
-  await sql('DELETE FROM caregivers WHERE user_id=$1', [f.owner]);
+  await db.exec('RESET ROLE');
+  await sql("UPDATE check_ins SET checked_in_at=now()-interval '1 minute' WHERE user_id=$1 AND checked_in_at > now()-interval '1 hour'", [f.owner]);
+  await role();
   f.event = await scalar("INSERT INTO escalation_events(user_id,stage) VALUES ($1,'stage_3') RETURNING id", [f.owner]);
+  const confirmation = await scalar('SELECT id FROM caregiver_confirmations WHERE escalation_event_id=$1', [f.event]);
+  await sql("UPDATE caregiver_confirmations SET status='person_not_okay',responded_at=now() WHERE id=$1", [confirmation]);
   assert.equal(await claim(f), false);
   assert.equal(await scalar('SELECT delivery_escalation_event_id FROM messages WHERE id=$1', [f.ids[0]]), f.event);
 });
@@ -227,6 +241,18 @@ const openWelfareCheck = stage2 => scalar('SELECT open_welfare_check($1)', [stag
 const eventConfirmations = event => sql('SELECT * FROM caregiver_confirmations WHERE escalation_event_id=$1 ORDER BY caregiver_user_id', [event]);
 const claimWelfareEmail = (id, sender = welfareSender) => sql('SELECT * FROM claim_welfare_check_email($1,$2)', [id, sender]);
 const completeWelfareEmail = (id, kind) => sql('SELECT complete_welfare_check_email($1,$2)', [id, kind]);
+
+test('Stage 2 waits for a connected caregiver to get a full welfare check', async () => {
+  const f = await welfareFixture(0);
+  await role();
+  assert.equal(await openWelfareCheck(f.stage2), null);
+  const [replacement] = await addCaregivers(f.owner, 1);
+  const opened = await openWelfareCheck(f.stage2);
+  assert.ok(opened);
+  const [confirmation] = await eventConfirmations(opened);
+  assert.equal(confirmation.caregiver_user_id, replacement);
+  assert.ok(confirmation.deadline_at.getTime() - Date.now() > 35 * 3600_000);
+});
 
 test('only the worker can open and claim a welfare check, and a Stage 2 opens once', async () => {
   const f = await welfareFixture();
@@ -441,7 +467,7 @@ test('worker sends scheduled messages and reminders through Resend with safe ret
             'claim_scheduled_message', 'claim_welfare_check_email', 'list_due_invitation_reminders', 'claim_invitation_reminder',
           ].includes(name)) rows = rows[0][name];
         } else {
-          assert.ok(['messages', 'caregiver_confirmations', 'check_ins', 'push_tokens'].includes(path));
+          assert.ok(['messages', 'caregiver_confirmations', 'check_ins', 'push_tokens', 'escalation_events'].includes(path));
           const values = [];
           const bind = v => { values.push(v); return `$${values.length}`; };
           const filters = [];
@@ -458,7 +484,8 @@ test('worker sends scheduled messages and reminders through Resend with safe ret
             const set = Object.entries(input).map(([k,v]) => { assert.match(k, /^[a-z_]+$/); return `${k}=${bind(v)}`; });
             rows = await sql(`UPDATE ${path} SET ${set.join(',')} ${where} RETURNING *`, values);
           } else {
-            rows = await sql(`SELECT * FROM ${path}${where}`, values);
+            const latestEvent = path === 'escalation_events' ? ' ORDER BY created_at DESC LIMIT 1' : '';
+            rows = await sql(`SELECT * FROM ${path}${where}${latestEvent}`, values);
           }
           res.setHeader('Content-Range', `0-${Math.max(0, rows.length-1)}/${rows.length}`);
         }
@@ -476,7 +503,7 @@ test('worker sends scheduled messages and reminders through Resend with safe ret
       let source = await readFile(new URL('../supabase/functions/check-missed-checkins/index.ts', import.meta.url), 'utf8');
       source = source.replace("import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.116.0';", 'const {createClient} = injected;')
         .replace("import nacl from 'npm:tweetnacl@1.0.3';", 'const nacl = injected.nacl;');
-      source += '\nexport { fireStage3, processStage3Pending, sendInvitationReminders };';
+      source += '\nexport { fireStage3, processOverdueUser, processStage3Pending, sendInvitationReminders };';
       const output = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
       const sandbox = {exports:{},injected:{createClient,nacl},console,TextEncoder,TextDecoder,Date,Uint8Array,atob,btoa,AbortSignal,
         Deno:{serve(){},env:{get(){}}},fetch: (url, options) => {
@@ -580,6 +607,28 @@ test('worker sends scheduled messages and reminders through Resend with safe ret
         assert.match(email.text, /Test member after a missed check-in/);
         assert.match(email.text, /go to Alerts to report what you find/);
       }
+
+      assert.ok((await fetch('https://api.resend.com/__test/reset', { method: 'POST' })).ok);
+      const paused = await fixture({ delays: ['full_plan'] });
+      await sql('UPDATE profiles SET monitoring_enabled=true WHERE id=$1', [paused.owner]);
+      const oldResponder = await scalar('SELECT caregiver_user_id FROM caregiver_confirmations WHERE escalation_event_id=$1', [paused.event]);
+      await sql('SELECT prepare_account_deletion($1)', [oldResponder]);
+      const runOverdue = () => sandbox.exports.processOverdueUser(
+        client, { user_id: paused.owner, name: 'Paused member', last_check_in: null, grace_period_hours: 24 },
+        'synthetic-resend-key', welfareSender, keyPair.secretKey,
+      );
+      assert.equal(await runOverdue(), false);
+      assert.deepEqual((await stats()).requests, []);
+      assert.equal(await scalar('SELECT delivery_due_at FROM messages WHERE id=$1', [paused.ids[0]]), null);
+
+      const [replacement] = await addCaregivers(paused.owner, 1);
+      assert.equal(await runOverdue(), true);
+      assert.equal(await runOverdue(), false);
+      const replacementEmails = (await (await fetch('https://api.resend.com/__test/emails')).json()).emails;
+      assert.equal(replacementEmails.length, 1);
+      assert.equal(replacementEmails[0].subject, 'PearTap welfare check requested');
+      assert.deepEqual(replacementEmails[0].to, [`${replacement}@example.test`]);
+      assert.equal(await scalar('SELECT status FROM messages WHERE id=$1', [paused.ids[0]]), 'active');
 
       assert.ok((await fetch('https://api.resend.com/__test/reset', { method: 'POST' })).ok);
       const invitation = await invitationFixture();
