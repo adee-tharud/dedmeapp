@@ -39,6 +39,8 @@ const STATUS_STYLES: Record<
   sent:   { bg: colors.surface.info, text: colors.surface.infoText, label: 'SENT' },
 };
 
+const avatarSize = 52;
+
 function avatarColors(index: number): { bg: string; text: string } {
   const palette = [
     colors.avatar.blue,
@@ -185,19 +187,15 @@ export default function MessagesScreen() {
 
                   {/* Content */}
                   <View style={styles.cardContent}>
-                    <View style={styles.nameRow}>
-                      <Text style={styles.recipientName}>For {msg.recipient_name}</Text>
-                      <View style={[styles.badge, { backgroundColor: s.bg }]}>
-                        <Text style={[styles.badgeText, { color: s.text }]}>{s.label}</Text>
-                      </View>
+                    <Text style={styles.recipientName}>For {msg.recipient_name}</Text>
+                    <View style={[styles.badge, { backgroundColor: s.bg }]}>
+                      <Text style={[styles.badgeText, { color: s.text }]}>{s.label}</Text>
                     </View>
                     <Text style={styles.preview} numberOfLines={1}>
                       {bodyPreview(msg.body)}
                     </Text>
                     <Text style={styles.updatedAt}>{formatRelativeDate(msg.updated_at)}</Text>
                   </View>
-
-                  <Ionicons name="chevron-forward" size={18} color={colors.grey[300]} />
                 </TouchableOpacity>
               );
             })}
@@ -356,17 +354,16 @@ const styles = StyleSheet.create({
     ...shadows.card,
   },
   avatar: {
-    width: 52, height: 52, borderRadius: radii.lg,
+    width: avatarSize, height: avatarSize, borderRadius: radii.lg,
     alignItems: 'center', justifyContent: 'center', flexShrink: 0,
   },
   avatarText: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold },
-  cardContent: { flex: 1, gap: 4 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
-  recipientName: { fontSize: fontSizes.lg, fontWeight: fontWeights.bold, color: colors.brand[900] },
-  badge: { borderRadius: radii.full, paddingHorizontal: spacing[2], paddingVertical: 2 },
+  cardContent: { flex: 1, gap: 4, paddingEnd: avatarSize + spacing[4] },
+  recipientName: { textAlign: 'center', fontSize: fontSizes.lg, fontWeight: fontWeights.bold, color: colors.brand[900] },
+  badge: { alignSelf: 'center', borderRadius: radii.full, paddingHorizontal: spacing[2], paddingVertical: 2 },
   badgeText: { fontSize: 10, fontWeight: fontWeights.bold, letterSpacing: 0.5 },
-  preview: { fontSize: fontSizes.sm, color: colors.grey[500] },
-  updatedAt: { fontSize: fontSizes.xs, color: colors.grey[400], marginTop: 2 },
+  preview: { textAlign: 'center', fontSize: fontSizes.sm, color: colors.grey[500] },
+  updatedAt: { textAlign: 'center', fontSize: fontSizes.xs, color: colors.grey[400], marginTop: 2 },
 
   // CTA banner
   ctaBanner: {

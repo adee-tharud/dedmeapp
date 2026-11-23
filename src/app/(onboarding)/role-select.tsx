@@ -64,26 +64,6 @@ function HandsIcon({ color = colors.brand[600] }: { color?: string }) {
   );
 }
 
-// ── Step bar ──────────────────────────────────────────────────────────────────
-function StepBar() {
-  return (
-    <View style={stepStyles.row}>
-      {[0, 1, 2, 3].map((i) => (
-        <View
-          key={i}
-          style={[stepStyles.pill, i <= 2 ? stepStyles.active : stepStyles.inactive]}
-        />
-      ))}
-    </View>
-  );
-}
-const stepStyles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: spacing[2] },
-  pill: { height: 4, borderRadius: radii.full },
-  active:   { width: 32, backgroundColor: colors.brand[600] },
-  inactive: { width: 20, backgroundColor: colors.brand[200] },
-});
-
 // ── Role card data ────────────────────────────────────────────────────────────
 const ROLES = [
   {
@@ -142,16 +122,9 @@ export default function RoleSelectScreen() {
           <Text style={styles.logoText}>pear tap</Text>
         </View>
 
-        {/* ── Step header ──────────────────────────────────────────────── */}
-        <View style={styles.stepHeader}>
-          <View style={styles.stepMeta}>
-            <Text style={styles.stepLabel}>
-              <Text style={styles.stepNumber}>03 / 04</Text>
-              {'  ·  YOUR ROLE'}
-            </Text>
-            <Text style={styles.stepRight}>Sign up</Text>
-          </View>
-          <StepBar />
+        <View style={styles.sectionMeta}>
+          <Text style={styles.sectionLabel}>YOUR ROLE</Text>
+          <Text style={styles.sectionContext}>Sign up</Text>
         </View>
 
         {/* ── Heading ──────────────────────────────────────────────────── */}
@@ -207,7 +180,6 @@ export default function RoleSelectScreen() {
           accessibilityLabel="Continue"
         >
           <Text style={styles.btnText}>Continue</Text>
-          <Text style={styles.btnArrow}>→</Text>
         </TouchableOpacity>
 
         {/* ── Footer note ──────────────────────────────────────────────── */}
@@ -247,26 +219,18 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
 
-  // Step header
-  stepHeader: {
-    gap: spacing[2],
-    marginBottom: spacing[5],
-  },
-  stepMeta: {
+  sectionMeta: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: spacing[5],
   },
-  stepLabel: {
+  sectionLabel: {
     fontSize: 11,
     color: colors.grey[400],
     letterSpacing: 0.4,
   },
-  stepNumber: {
-    fontWeight: fontWeights.bold,
-    color: colors.brand[600],
-  },
-  stepRight: {
+  sectionContext: {
     fontSize: fontSizes.sm,
     color: colors.grey[400],
   },
@@ -360,10 +324,8 @@ const styles = StyleSheet.create({
 
   // Button
   btn: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing[3],
     backgroundColor: colors.brand[600],
     borderRadius: radii.full,
     paddingVertical: 18,
@@ -378,14 +340,11 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   btnText: {
+    textAlign: 'center',
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
     color: colors.white,
     letterSpacing: 0.2,
-  },
-  btnArrow: {
-    fontSize: fontSizes.lg,
-    color: colors.white,
   },
 
   // Footer

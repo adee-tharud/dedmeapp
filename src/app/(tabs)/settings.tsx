@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -23,6 +23,9 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { useProfile, useSignOut } from '@/features/auth';
 import { formatReminderTime, useUpdateSettings } from '@/features/settings';
 import { avatarInitial } from '@/utils';
+
+const profileAvatarSize = 52;
+const rowIconSize = 36;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type RowItem =
@@ -52,7 +55,6 @@ function SectionGroup({ title, rows }: { title?: string; rows: RowItem[] }) {
                   <Text style={styles.rowLabel}>{row.label}</Text>
                   {row.sublabel && <Text style={styles.rowSublabel}>{row.sublabel}</Text>}
                 </View>
-                <Ionicons name="chevron-forward" size={16} color={colors.grey[300]} />
               </TouchableOpacity>
             ) : (
               <View style={styles.row} accessibilityLabel={row.label}>
@@ -178,7 +180,6 @@ export default function SettingsScreen() {
               {displayEmail}
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={16} color={colors.grey[300]} />
         </TouchableOpacity>
 
         {/* ── Safety plan ────────────────────────────────────────────────── */}
@@ -265,17 +266,16 @@ export default function SettingsScreen() {
               activeOpacity={0.7}
               accessibilityRole="button"
               accessibilityLabel="Log out"
+              accessibilityState={{ disabled: signOutMutation.isPending, busy: signOutMutation.isPending }}
             >
               <View style={[styles.rowIcon, { backgroundColor: colors.surface.dangerSubtle }]}>
                 {signOutMutation.isPending ? (
                   <ActivityIndicator size="small" color={colors.danger} />
                 ) : (
-                  <Ionicons name="log-out-outline" size={18} color={colors.danger} />
+                  <MaterialCommunityIcons name="door-open" size={18} color={colors.danger} />
                 )}
               </View>
-              <View style={styles.rowContent}>
-                <Text style={[styles.rowLabel, { color: colors.danger }]}>Log out</Text>
-              </View>
+              <Text style={[styles.rowLabel, { color: colors.danger }]}>Log out</Text>
             </TouchableOpacity>
 
             <View style={styles.divider} />
@@ -357,7 +357,6 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.sky.bg },
 
   header: {
-    alignItems: 'center',
     paddingHorizontal: spacing[5],
     paddingTop: spacing[4],
     paddingBottom: spacing[2],
@@ -386,8 +385,8 @@ const styles = StyleSheet.create({
     ...shadows.card,
   },
   avatar: {
-    width: 52,
-    height: 52,
+    width: profileAvatarSize,
+    height: profileAvatarSize,
     borderRadius: radii.full,
     backgroundColor: colors.brand[600],
     alignItems: 'center',
@@ -435,8 +434,8 @@ const styles = StyleSheet.create({
     minHeight: 60,
   },
   rowIcon: {
-    width: 36,
-    height: 36,
+    width: rowIconSize,
+    height: rowIconSize,
     borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -455,12 +454,11 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     backgroundColor: colors.grey[100],
-    marginLeft: spacing[5] + 36 + spacing[4],
+    marginLeft: spacing[5] + rowIconSize + spacing[4],
   },
 
   // Version
   version: {
-    textAlign: 'center',
     fontSize: fontSizes.xs,
     color: colors.grey[300],
   },

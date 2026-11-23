@@ -193,7 +193,6 @@ export default function AlertsScreen() {
                   accessibilityLabel={`Start welfare check for ${alert.name}`}
                 >
                   <Text style={styles.welfareButtonText}>Welfare Check</Text>
-                  <Ionicons name="arrow-forward" size={16} color={colors.white} />
                 </TouchableOpacity>
               )}
             </View>
@@ -236,7 +235,7 @@ const styles = StyleSheet.create({
   lastCheckIn: { color: colors.grey[500], fontSize: fontSizes.xs },
   welfareButton: {
     alignItems: 'center', backgroundColor: colors.surface.dangerText, borderRadius: radii.full,
-    flexDirection: 'row', gap: spacing[2], justifyContent: 'center', marginTop: spacing[1], padding: spacing[3],
+    justifyContent: 'center', marginTop: spacing[1], padding: spacing[3],
   },
-  welfareButtonText: { color: colors.white, fontSize: fontSizes.sm, fontWeight: fontWeights.bold },
+  welfareButtonText: { textAlign: 'center', color: colors.white, fontSize: fontSizes.sm, fontWeight: fontWeights.bold },
 });

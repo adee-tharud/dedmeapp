@@ -11,7 +11,6 @@ import {
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { StepIndicator } from '../../../components/ui/StepIndicator';
 import { Input } from '../../../components/ui/Input';
 import { Button } from '../../../components/ui/Button';
 import { BackButton } from '@/components/common';
@@ -50,18 +49,12 @@ export default function Step1Screen() {
           <View style={{ width: 72 }} />
         </View>
 
-        <View style={styles.stepRow}>
-          <StepIndicator total={4} current={0} />
-        </View>
-
         <ScrollView
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* ── Step label ────────────────────────────────────────────────── */}
-          <Text style={styles.stepLabel}>STEP 1 OF 4</Text>
           <Text style={styles.title}>Who is it for?</Text>
           <Text style={styles.allowance}>You can store up to {ACCOUNT_LIMITS.secretMessages} secret messages.</Text>
 
@@ -131,11 +124,9 @@ const styles = StyleSheet.create({
     paddingBottom: spacing[2],
   },
   headerTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.brand[900] },
-  stepRow: { alignItems: 'center', paddingBottom: spacing[4] },
   scroll: { flex: 1 },
-  scrollContent: { paddingHorizontal: spacing[6], paddingBottom: spacing[6], gap: spacing[4] },
-  stepLabel: { fontSize: fontSizes.xs, fontWeight: fontWeights.bold, color: colors.brand[600], letterSpacing: 1 },
-  title: { fontSize: fontSizes['3xl'], fontWeight: fontWeights.extrabold, color: colors.brand[900], letterSpacing: -0.6, marginTop: -spacing[2] },
+  scrollContent: { paddingHorizontal: spacing[6], paddingTop: spacing[4], paddingBottom: spacing[6], gap: spacing[4] },
+  title: { fontSize: fontSizes['3xl'], fontWeight: fontWeights.extrabold, color: colors.brand[900], letterSpacing: -0.6 },
   allowance: { fontSize: fontSizes.sm, color: colors.grey[600] },
   form: { gap: spacing[4] },
   infoBanner: {

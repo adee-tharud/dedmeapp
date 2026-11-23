@@ -34,26 +34,6 @@ function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; col
   );
 }
 
-// ── Step bar ────────────────────────────────────────────────────────────────
-function StepBar() {
-  return (
-    <View style={stepStyles.row}>
-      {[0, 1, 2, 3].map((i) => (
-        <View
-          key={i}
-          style={[stepStyles.pill, i === 0 ? stepStyles.active : stepStyles.inactive]}
-        />
-      ))}
-    </View>
-  );
-}
-const stepStyles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: spacing[2] },
-  pill: { height: 4, borderRadius: radii.full },
-  active:   { width: 32, backgroundColor: colors.brand[600] },
-  inactive: { width: 20, backgroundColor: colors.brand[200] },
-});
-
 export default function SignUpScreen() {
   const { session } = useAuth();
   const [name, setName]         = useState('');
@@ -143,16 +123,9 @@ export default function SignUpScreen() {
             <Text style={styles.logoText}>pear tap</Text>
           </View>
 
-          {/* ── Step header ──────────────────────────────────────────────── */}
-          <View style={styles.stepHeader}>
-            <View style={styles.stepMeta}>
-              <Text style={styles.stepLabel}>
-                <Text style={styles.stepNumber}>01 / 04</Text>
-                {'  ·  YOUR ACCOUNT'}
-              </Text>
-              <Text style={styles.stepSignUp}>Sign up</Text>
-            </View>
-            <StepBar />
+          <View style={styles.sectionMeta}>
+            <Text style={styles.sectionLabel}>YOUR ACCOUNT</Text>
+            <Text style={styles.sectionContext}>Sign up</Text>
           </View>
 
           {/* ── Heading ──────────────────────────────────────────────────── */}
@@ -222,7 +195,6 @@ export default function SignUpScreen() {
             <Text style={styles.btnText}>
               {isLoading ? 'Creating account…' : 'Create account'}
             </Text>
-            {!isLoading && <Text style={styles.btnArrow}>→</Text>}
           </TouchableOpacity>
 
           {/* ── Footer ───────────────────────────────────────────────────── */}
@@ -274,25 +246,17 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
 
-  // Step header
-  stepHeader: {
-    gap: spacing[2],
-  },
-  stepMeta: {
+  sectionMeta: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  stepLabel: {
+  sectionLabel: {
     fontSize: 11,
     color: colors.grey[400],
     letterSpacing: 0.4,
   },
-  stepNumber: {
-    fontWeight: fontWeights.bold,
-    color: colors.brand[600],
-  },
-  stepSignUp: {
+  sectionContext: {
     fontSize: fontSizes.sm,
     color: colors.grey[400],
   },
@@ -366,10 +330,8 @@ const styles = StyleSheet.create({
 
   // Button
   btn: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing[3],
     backgroundColor: colors.brand[600],
     borderRadius: radii.full,
     paddingVertical: 18,
@@ -384,14 +346,11 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   btnText: {
+    textAlign: 'center',
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
     color: colors.white,
     letterSpacing: 0.2,
-  },
-  btnArrow: {
-    fontSize: fontSizes.lg,
-    color: colors.white,
   },
 
   // Footer

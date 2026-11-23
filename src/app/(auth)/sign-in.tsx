@@ -196,7 +196,6 @@ export default function SignInScreen() {
             <Text style={styles.btnText}>
               {isLoading ? 'Signing in…' : 'Sign in'}
             </Text>
-            {!isLoading && <Text style={styles.btnArrow}>→</Text>}
           </TouchableOpacity>
 
           {/* ── Footer ───────────────────────────────────────────────────── */}
@@ -310,10 +309,8 @@ const styles = StyleSheet.create({
 
   // Button
   btn: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing[3],
     backgroundColor: colors.brand[600],
     borderRadius: radii.full,
     paddingVertical: 18,
@@ -328,14 +325,11 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   btnText: {
+    textAlign: 'center',
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
     color: colors.white,
     letterSpacing: 0.2,
-  },
-  btnArrow: {
-    fontSize: fontSizes.lg,
-    color: colors.white,
   },
 
   // Footer

@@ -179,123 +179,121 @@ export default function ContactsScreen() {
 
               return (
                 <View key={caregiver.id} style={styles.memberCard}>
-                  {/* Avatar */}
-                  <View style={[styles.avatar, { backgroundColor: av.bg }]}>
-                    <Text style={[styles.avatarText, { color: av.text }]}>
-                      {avatarInitial(caregiver.name)}
-                    </Text>
-                  </View>
-
-                  {/* Info */}
-                  <View style={styles.memberInfo}>
-                    <Text
-                      style={styles.memberName}
-                      numberOfLines={1}
-                      ellipsizeMode="tail"
-                    >
-                      {caregiver.name}
-                    </Text>
-                    <Text style={styles.memberRelation}>
-                      {caregiver.relationship ?? 'Caregiver'}
-                    </Text>
-                    {isPending && inviteTiming && (
-                      <Text style={styles.inviteTiming} numberOfLines={1}>
-                        {inviteTiming}
+                  <View style={styles.memberRow}>
+                    {/* Avatar */}
+                    <View style={[styles.avatar, { backgroundColor: av.bg }]}>
+                      <Text style={[styles.avatarText, { color: av.text }]}>
+                        {avatarInitial(caregiver.name)}
                       </Text>
-                    )}
-                    {/* Show linkage date if they have accepted */}
-                    {acceptedDate && (
-                      <Text style={styles.linkedDate}>Linked {acceptedDate}</Text>
-                    )}
-                    {/* Resend invite for still-pending caregivers */}
-                    {isPending && (
-                      <TouchableOpacity
-                        style={[
-                          styles.resendBtn,
-                          (isResending || isCoolingDown || isCancelling) && styles.resendBtnDisabled,
-                        ]}
-                        activeOpacity={0.75}
-                        accessibilityRole="button"
-                        accessibilityLabel={isCoolingDown
-                          ? `Resend invitation to ${caregiver.name} available in ${resendCooldownSeconds} seconds`
-                          : `Resend invitation to ${caregiver.name}`}
-                        accessibilityHint="Resending replaces the previous invitation code."
-                        disabled={isResending || isCoolingDown || isCancelling}
-                        onPress={() => {
-                          resendMutation.mutate(caregiver.id, {
-                            onSuccess: () => {
-                              Alert.alert(
-                                'Invitation Resent',
-                                `A new invitation code has been sent to ${caregiver.email}. The previous code no longer works. This code is valid for 72 hours.`,
-                              );
-                            },
-                            onError: (err) => {
-                              Alert.alert('Could Not Resend Invite', err.message);
-                            },
-                          });
-                        }}
+                    </View>
+
+                    {/* Info */}
+                    <View style={styles.memberInfo}>
+                      <Text
+                        style={styles.memberName}
+                        numberOfLines={isPending ? 2 : 1}
+                        ellipsizeMode="tail"
                       >
-                        {isResending ? (
-                          <ActivityIndicator size="small" color={colors.brand[600]} />
-                        ) : (
-                          <>
-                            <Ionicons name="send-outline" size={12} color={colors.brand[600]} />
-                            <Text style={styles.resendBtnText}>
-                              {isCoolingDown ? `Resend in ${resendCooldownSeconds}s` : 'Resend invitation'}
-                            </Text>
-                          </>
-                        )}
-                      </TouchableOpacity>
-                    )}
-                    {isPending && (
-                      <TouchableOpacity
-                        style={[styles.resendBtn, isCancelling && styles.resendBtnDisabled]}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Cancel invitation to ${caregiver.name}`}
-                        accessibilityState={{ disabled: isCancelling || isResending }}
-                        disabled={isCancelling || isResending}
-                        onPress={() => Alert.alert(
-                          'Cancel invitation?',
-                          `Cancel the invitation to ${caregiver.name}? Their current code will stop working.`,
-                          [
-                            { text: 'Keep invitation', style: 'cancel' },
-                            { text: 'Cancel invitation', style: 'destructive', onPress: () => {
-                              cancelMutation.mutate(caregiver.id, {
-                                onError: (err) => Alert.alert('Could not cancel invitation', err.message),
-                              });
-                            } },
-                          ],
-                        )}
-                      >
-                        {isCancelling ? <ActivityIndicator size="small" color={colors.brand[600]} /> : (
-                          <Text style={styles.resendBtnText}>Cancel invitation</Text>
-                        )}
-                      </TouchableOpacity>
-                    )}
-                    {!isPending && (
-                      <TouchableOpacity
-                        style={styles.resendBtn}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove ${caregiver.name} from your circle`}
-                        disabled={revokeMutation.isPending}
-                        onPress={() => Alert.alert('Remove caregiver?',
-                          `${caregiver.name} will lose access to your check-ins and future welfare requests. This also records a check-in and cancels your current unsent safety cycle. Messages already processing may not be recalled.`, [
-                            { text: 'Keep caregiver', style: 'cancel' },
-                            { text: 'Remove', style: 'destructive', onPress: () => revokeMutation.mutate(caregiver.id, {
-                              onError: error => Alert.alert('Could not remove caregiver', error.message),
-                            }) },
-                          ])}
-                      >
-                        <Text style={styles.resendBtnText}>{revokeMutation.isPending && revokeMutation.variables === caregiver.id ? 'Removing…' : 'Remove caregiver'}</Text>
-                      </TouchableOpacity>
-                    )}
+                        {caregiver.name}
+                      </Text>
+                      <Text style={styles.memberRelation}>
+                        {caregiver.relationship ?? 'Caregiver'}
+                      </Text>
+                      {/* Show linkage date if they have accepted */}
+                      {acceptedDate && (
+                        <Text style={styles.linkedDate}>Linked {acceptedDate}</Text>
+                      )}
+                      {!isPending && (
+                        <TouchableOpacity
+                          style={styles.resendBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove ${caregiver.name} from your circle`}
+                          disabled={revokeMutation.isPending}
+                          onPress={() => Alert.alert('Remove caregiver?',
+                            `${caregiver.name} will lose access to your check-ins and future welfare requests. This also records a check-in and cancels your current unsent safety cycle. Messages already processing may not be recalled.`, [
+                              { text: 'Keep caregiver', style: 'cancel' },
+                              { text: 'Remove', style: 'destructive', onPress: () => revokeMutation.mutate(caregiver.id, {
+                                onError: error => Alert.alert('Could not remove caregiver', error.message),
+                              }) },
+                            ])}
+                        >
+                          <Text style={styles.resendBtnText}>{revokeMutation.isPending && revokeMutation.variables === caregiver.id ? 'Removing…' : 'Remove caregiver'}</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+
+                    {/* Link status badge */}
+                    <View style={[styles.statusBadge, { backgroundColor: ls.bg }]}>
+                      <Ionicons name={ls.icon} size={11} color={ls.text} />
+                      <Text style={[styles.statusText, { color: ls.text }]}>{ls.label}</Text>
+                    </View>
                   </View>
 
-                  {/* Link status badge */}
-                  <View style={[styles.statusBadge, { backgroundColor: ls.bg }]}>
-                    <Ionicons name={ls.icon} size={11} color={ls.text} />
-                    <Text style={[styles.statusText, { color: ls.text }]}>{ls.label}</Text>
-                  </View>
+                  {isPending && (
+                    <View style={styles.inviteFooter}>
+                      {inviteTiming && <Text style={styles.inviteTiming}>{inviteTiming}</Text>}
+                      <View style={styles.inviteActions}>
+                        <TouchableOpacity
+                          style={[
+                            styles.inviteAction,
+                            styles.resendInviteAction,
+                            (isResending || isCoolingDown || isCancelling) && styles.inviteActionDisabled,
+                          ]}
+                          activeOpacity={0.75}
+                          accessibilityRole="button"
+                          accessibilityLabel={isCoolingDown
+                            ? `Resend invitation to ${caregiver.name} available in ${resendCooldownSeconds} seconds`
+                            : `Resend invitation to ${caregiver.name}`}
+                          accessibilityHint="Resending replaces the previous invitation code."
+                          disabled={isResending || isCoolingDown || isCancelling}
+                          onPress={() => {
+                            resendMutation.mutate(caregiver.id, {
+                              onSuccess: () => {
+                                Alert.alert(
+                                  'Invitation Resent',
+                                  `A new invitation code has been sent to ${caregiver.email}. The previous code no longer works. This code is valid for 72 hours.`,
+                                );
+                              },
+                              onError: (err) => {
+                                Alert.alert('Could Not Resend Invite', err.message);
+                              },
+                            });
+                          }}
+                        >
+                          {isResending ? (
+                            <ActivityIndicator size="small" color={colors.brand[600]} />
+                          ) : (
+                            <Text style={styles.inviteActionText}>
+                              {isCoolingDown ? `Resend in ${resendCooldownSeconds}s` : 'Resend invite'}
+                            </Text>
+                          )}
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.inviteAction, isCancelling && styles.inviteActionDisabled]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Cancel invitation to ${caregiver.name}`}
+                          accessibilityState={{ disabled: isCancelling || isResending }}
+                          disabled={isCancelling || isResending}
+                          onPress={() => Alert.alert(
+                            'Cancel invitation?',
+                            `Cancel the invitation to ${caregiver.name}? Their current code will stop working.`,
+                            [
+                              { text: 'Keep invitation', style: 'cancel' },
+                              { text: 'Cancel invitation', style: 'destructive', onPress: () => {
+                                cancelMutation.mutate(caregiver.id, {
+                                  onError: (err) => Alert.alert('Could not cancel invitation', err.message),
+                                });
+                              } },
+                            ],
+                          )}
+                        >
+                          {isCancelling ? <ActivityIndicator size="small" color={colors.surface.dangerText} /> : (
+                            <Text style={[styles.inviteActionText, styles.cancelInviteText]}>Cancel invite</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )}
                 </View>
               );
             })}
@@ -437,13 +435,16 @@ const styles = StyleSheet.create({
   // Members
   memberList: { gap: spacing[3] },
   memberCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing[4],
+    gap: spacing[3],
     backgroundColor: colors.white,
     borderRadius: radii.xl,
     padding: spacing[5],
     ...shadows.card,
+  },
+  memberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[4],
   },
   avatar: {
     width: 52,
@@ -475,10 +476,30 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.xs,
     color: colors.grey[400],
   },
-  resendBtn: {
-    flexDirection: 'row',
+  inviteFooter: { gap: spacing[2] },
+  inviteActions: { flexDirection: 'row', gap: spacing[3] },
+  inviteAction: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    paddingHorizontal: spacing[2],
+    paddingVertical: spacing[2],
+    borderRadius: radii.full,
+  },
+  resendInviteAction: { borderWidth: 1, borderColor: colors.brand[200] },
+  inviteActionDisabled: { opacity: 0.6 },
+  inviteActionText: {
+    textAlign: 'center',
+    fontSize: fontSizes.sm,
+    fontWeight: fontWeights.bold,
+    color: colors.brand[700],
+  },
+  cancelInviteText: { color: colors.surface.dangerText },
+  resendBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
     alignSelf: 'flex-start',
     marginTop: 2,
     backgroundColor: colors.brand[50],
@@ -489,10 +510,8 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingVertical: spacing[2],
   },
-  resendBtnDisabled: {
-    opacity: 0.6,
-  },
   resendBtnText: {
+    textAlign: 'center',
     fontSize: 11,
     fontWeight: fontWeights.bold,
     color: colors.brand[700],
