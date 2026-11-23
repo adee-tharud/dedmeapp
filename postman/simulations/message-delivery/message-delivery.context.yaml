@@ -1,7 +1,21 @@
 purpose:
   stands_in_for: Resend POST /emails, using synthetic recipients and a local idempotency store.
-  unblocks: Verification of the real Stage 3 worker's fixed 48-hour scheduling and failure recovery without sending email.
+  unblocks: Verification of welfare-check alerts, caregiver invitation reminders, fixed 48-hour message scheduling, and failure recovery without sending email.
 assumptions:
+  - id: invitation-reminder-schedule-and-retry
+    status: supported
+    claim: The worker sends caregiver reminders after 24 and 48 hours and an inviter update after 48 hours, using a stable provider key per reminder.
+    reason: PostgreSQL checks that the current invitation is pending and within its delivery window before returning the recipient and claim. The worker reuses its claim on retry, and the inviter gets no invitation code.
+    verification: On 2026-11-23 the full local run passed 33 tests, with 32 provider and control requests mocked and none passed through. A provider 500 retried under the same key. The two caregiver emails reused the original code and the inviter email omitted it. PostgreSQL tests covered acceptance, cancellation, expiry, and manual resend. Two native PostgreSQL sessions confirmed that one worker claimed a competing send and that a cancellation committed before the claim prevented delivery. The stand-in stores concurrent requests serially to preserve its test records.
+    source: tests/message-delivery.test.mjs; supabase/functions/check-missed-checkins/index.ts; supabase/migrations/20261123070020_caregiver_invitation_reminders.sql; postman/mocks/resend-delivery/default.js
+    updated_at: "2026-11-23"
+  - id: welfare-check-email-retry-and-follow-up
+    status: supported
+    claim: The worker uses one provider key for each initial welfare-check email and a distinct key for its one eligible follow-up.
+    reason: PostgreSQL tracks each email by caregiver confirmation and type. The worker reuses that identity when a provider response or the database completion write fails.
+    verification: On 2026-11-23 the Stage 3 worker ran against PostgreSQL through the local RPC adapter and the existing contract-based Resend stand-in. A provider 500 and a lost database completion caused retries of the initial email under one key. The follow-up used a new key after two hours. The full run passed 30 tests, with 23 mocked provider and control requests and zero passthrough. A separate two-session PostgreSQL 17.12 run confirmed that competing workers opened one welfare check and received one email claim. Real email delivery was outside this run.
+    source: tests/message-delivery.test.mjs; supabase/functions/check-missed-checkins/index.ts; supabase/migrations/20261123060201_welfare_check_emails.sql; postman/mocks/resend-delivery/default.js
+    updated_at: "2026-11-23"
   - id: isolated-recovery-and-deletion
     status: supported
     claim: Independent reset attempts survive other requests and guesses; grants are one-use, deletion verifies the caller and password, and Auth failures leave database access frozen.

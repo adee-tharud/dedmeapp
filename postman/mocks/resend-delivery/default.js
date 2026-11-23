@@ -4,7 +4,7 @@
 const http = require('http');
 const { randomUUID } = require('crypto');
 
-http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   const send = (status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -36,4 +36,14 @@ http.createServer(async (req, res) => {
   emails[key] ||= { id: randomUUID(), body: JSON.stringify(body) };
   await pm.state.set('resend-delivery.emails', emails);
   return send(200, { id: emails[key].id });
+}
+
+// pm.state updates replace whole values. Serialize the mock's read/modify/write
+// operations so two simultaneous sends cannot overwrite each other's records.
+let pending = Promise.resolve();
+http.createServer((req, res) => {
+  pending = pending.then(() => handleRequest(req, res)).catch(() => {
+    if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ message: 'Local Resend mock failed' }));
+  });
 }).listen(process.env.PORT || 4500, '127.0.0.1');
