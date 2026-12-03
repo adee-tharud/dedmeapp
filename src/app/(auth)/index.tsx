@@ -5,8 +5,9 @@
  * already registered) instead of always navigating forward on submit.
  * Security Guide §7: validate email properly with Zod, not .length > 0.
  */
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   TouchableOpacity,
@@ -15,12 +16,12 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Input } from '../../components/ui/Input';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
-import { getPendingSignup, signUpSchema, signUp, useAuth } from '@/features/auth';
+import { getPendingSignup, savePendingSignup, signUpSchema, signUp, useAuth } from '@/features/auth';
 
 // ── Pear Mark icon ────────────────────────────────────────────────────────────
 function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
@@ -34,26 +35,6 @@ function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; col
   );
 }
 
-// ── Step bar ────────────────────────────────────────────────────────────────
-function StepBar() {
-  return (
-    <View style={stepStyles.row}>
-      {[0, 1, 2, 3].map((i) => (
-        <View
-          key={i}
-          style={[stepStyles.pill, i === 0 ? stepStyles.active : stepStyles.inactive]}
-        />
-      ))}
-    </View>
-  );
-}
-const stepStyles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: spacing[2] },
-  pill: { height: 4, borderRadius: radii.full },
-  active:   { width: 32, backgroundColor: colors.brand[600] },
-  inactive: { width: 20, backgroundColor: colors.brand[200] },
-});
-
 export default function SignUpScreen() {
   const { session } = useAuth();
   const [name, setName]         = useState('');
@@ -61,64 +42,71 @@ export default function SignUpScreen() {
   const [password, setPassword] = useState('');
   const [error, setError]       = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState<string>();
+  const submission = useRef<'idle' | 'creating' | 'openingOtp'>('idle');
+  const normalizedEmail = email.trim().toLowerCase();
+  const isResuming = pendingEmail === normalizedEmail;
+
+  useEffect(() => {
+    if (!signUpSchema.shape.email.safeParse(normalizedEmail).success) return;
+    let active = true;
+    void getPendingSignup(normalizedEmail).then(pending => {
+      if (active) setPendingEmail(pending?.email);
+    }).catch(() => {
+      if (active) setPendingEmail(undefined);
+    });
+    return () => { active = false; };
+  }, [normalizedEmail]);
+
+  useFocusEffect(useCallback(() => {
+    // Returning from verification should restore the button for another try.
+    if (submission.current === 'openingOtp') {
+      submission.current = 'idle';
+      setIsLoading(false);
+    }
+  }, []));
 
   /** Derive the disabled state from Zod so the button rule matches the submit rule. */
   const parseResult = signUpSchema.safeParse({ name, email, password });
-  const isFormValid = parseResult.success;
+  const nameResult = name.trim() ? signUpSchema.shape.name.safeParse(name) : undefined;
+  const isFormValid = isResuming ? (nameResult?.success ?? true) : parseResult.success;
 
   const handleCreate = async () => {
+    if (submission.current !== 'idle') return;
     setError('');
 
-    // Client-side Zod validation (UX convenience — server also validates)
-    const result = signUpSchema.safeParse({ name, email, password });
-    if (!result.success) {
-      setError(result.error.issues[0].message);
-      return;
-    }
-
+    submission.current = 'creating';
     setIsLoading(true);
     try {
-      // If this device already has a valid unconfirmed registration for the
-      // same address, resume it instead of issuing another signup request.
-      // That keeps the original OTP usable after an interrupted flow.
-      const pendingSignup = await getPendingSignup(result.data.email);
-      if (pendingSignup) {
-        router.push({
-          pathname: '/(auth)/verify-otp',
-          params: {
-            email: result.data.email,
-            context: 'signup',
-            userId: pendingSignup.userId,
-          },
-        });
-        return;
-      }
-
-      const data = await signUp(result.data);
-
-      if (data.user) {
-        // Navigate to OTP verification screen so the user enters the 6-digit code
-        router.push({
-          pathname: '/(auth)/verify-otp',
-          params: {
-            email: result.data.email,
-            context: 'signup',
-            userId: data.user.id,
-          },
-        });
+      const pending = await getPendingSignup(normalizedEmail);
+      let userId: string | undefined;
+      if (pending) {
+        if (nameResult?.success === false) throw new Error(nameResult.error.issues[0].message);
+        if (nameResult?.success && nameResult.data !== pending.editedName) {
+          await savePendingSignup({ ...pending, editedName: nameResult.data });
+        }
+        userId = pending.userId;
       } else {
-        // Unexpected: no user and no error — surface clearly.
-        setError('Account could not be created. Please try again.');
+        const result = signUpSchema.safeParse({ name, email, password });
+        if (!result.success) throw new Error(result.error.issues[0].message);
+        userId = (await signUp(result.data)).user?.id;
       }
+      if (!userId) throw new Error('Account could not be created. Please try again.');
+
+      submission.current = 'openingOtp';
+      router.push({
+        pathname: '/(auth)/verify-otp',
+        params: { email: normalizedEmail, context: 'signup', userId, ...(pending && { resumed: '1' }) },
+      });
     } catch (err: unknown) {
+      submission.current = 'idle';
+      setIsLoading(false);
       // Surface the real Supabase error message (§4: never fake success on failure)
       if (err instanceof Error) {
         setError(err.message);
       } else {
         setError('Something went wrong. Please try again.');
       }
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -143,28 +131,23 @@ export default function SignUpScreen() {
             <Text style={styles.logoText}>pear tap</Text>
           </View>
 
-          {/* ── Step header ──────────────────────────────────────────────── */}
-          <View style={styles.stepHeader}>
-            <View style={styles.stepMeta}>
-              <Text style={styles.stepLabel}>
-                <Text style={styles.stepNumber}>01 / 04</Text>
-                {'  ·  YOUR ACCOUNT'}
-              </Text>
-              <Text style={styles.stepSignUp}>Sign up</Text>
-            </View>
-            <StepBar />
+          <View style={styles.sectionMeta}>
+            <Text style={styles.sectionLabel}>YOUR ACCOUNT</Text>
+            <Text style={styles.sectionContext}>Sign up</Text>
           </View>
 
           {/* ── Heading ──────────────────────────────────────────────────── */}
           <View style={styles.headingBlock}>
-            <Text style={styles.headline}>Create an account</Text>
-            <Text style={styles.subtitle}>A few details to get you started.</Text>
+            <Text style={styles.headline}>{isResuming ? 'Continue verification' : 'Create an account'}</Text>
+            <Text style={styles.subtitle}>
+              {isResuming ? 'Your signup is waiting for email verification. You can update your name here.' : 'A few details to get you started.'}
+            </Text>
           </View>
 
           {/* ── Form ─────────────────────────────────────────────────────── */}
           <View style={styles.form}>
             <Input
-              label="Username"
+              label={isResuming ? 'Name (optional)' : 'Username'}
               placeholder="alexmorgan"
               autoCapitalize="none"
               autoCorrect={false}
@@ -182,14 +165,14 @@ export default function SignUpScreen() {
               onChangeText={(v) => { setEmail(v); setError(''); }}
               textContentType="emailAddress"
             />
-            <Input
+            {!isResuming && <Input
               label="Password"
               placeholder="••••••••••••"
               secureTextEntry
               value={password}
               onChangeText={(v) => { setPassword(v); setError(''); }}
               textContentType="newPassword"
-            />
+            />}
           </View>
 
           {/* ── Email verification hint ───────────────────────────────────── */}
@@ -217,12 +200,15 @@ export default function SignUpScreen() {
             onPress={handleCreate}
             disabled={!isFormValid || isLoading}
             accessibilityRole="button"
-            accessibilityLabel="Create account"
+            accessibilityLabel={isResuming ? 'Continue verification' : 'Create account'}
+            accessibilityState={{ busy: isLoading, disabled: !isFormValid || isLoading }}
           >
+            {isLoading && <ActivityIndicator size="small" color={colors.white} />}
             <Text style={styles.btnText}>
-              {isLoading ? 'Creating account…' : 'Create account'}
+              {isResuming
+                ? (isLoading ? 'Opening verification…' : 'Continue verification')
+                : (isLoading ? 'Creating account…' : 'Create account')}
             </Text>
-            {!isLoading && <Text style={styles.btnArrow}>→</Text>}
           </TouchableOpacity>
 
           {/* ── Footer ───────────────────────────────────────────────────── */}
@@ -274,25 +260,17 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
 
-  // Step header
-  stepHeader: {
-    gap: spacing[2],
-  },
-  stepMeta: {
+  sectionMeta: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  stepLabel: {
+  sectionLabel: {
     fontSize: 11,
     color: colors.grey[400],
     letterSpacing: 0.4,
   },
-  stepNumber: {
-    fontWeight: fontWeights.bold,
-    color: colors.brand[600],
-  },
-  stepSignUp: {
+  sectionContext: {
     fontSize: fontSizes.sm,
     color: colors.grey[400],
   },
@@ -367,9 +345,9 @@ const styles = StyleSheet.create({
   // Button
   btn: {
     flexDirection: 'row',
+    gap: spacing[2],
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing[3],
     backgroundColor: colors.brand[600],
     borderRadius: radii.full,
     paddingVertical: 18,
@@ -384,14 +362,11 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   btnText: {
+    textAlign: 'center',
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
     color: colors.white,
     letterSpacing: 0.2,
-  },
-  btnArrow: {
-    fontSize: fontSizes.lg,
-    color: colors.white,
   },
 
   // Footer

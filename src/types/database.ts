@@ -104,6 +104,7 @@ export interface Database {
           id: string;
           user_id: string;
           checked_in_at: string;
+          member_initiated: boolean;
         };
         Insert: {
           id?: string;
@@ -245,7 +246,18 @@ export interface Database {
     };
 
     Views: Record<string, never>;
-    Functions: Record<string, never>;
+    Functions: {
+      account_deletion_pending: { Args: never; Returns: boolean };
+      secret_message_readiness: {
+        Args: never;
+        Returns: {
+          has_checked_in: boolean;
+          has_caregiver: boolean;
+          has_pending_invite: boolean;
+          caregiver_count: number;
+        }[];
+      };
+    };
     Enums: Record<string, never>;
   };
 }

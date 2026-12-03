@@ -5,11 +5,13 @@ The composer has two choices: the full check-in plan, or the full plan plus
 It starts at the time the standard option becomes eligible, not the caregiver
 notification, message creation, activation, or the next scheduler run.
 
-An unanswered 36-hour caregiver window therefore releases standard messages
-after 36 hours and delayed messages after 84 hours from caregiver contact.
-Without an accepted caregiver the baseline is Stage 3 creation. The existing
-15-minute cron cadence means sending can occur on the next run after the due
-time. No local timers or background execution on the phone are required.
+An unanswered caregiver window releases standard messages after 36 hours and
+delayed messages after 84 hours from the start of the welfare check.
+Activation requires a personal check-in and a connected caregiver. Delivery
+stays on hold when there is nobody to run the welfare check. If a previous
+welfare check loses its entire connected roster, the next connected caregiver
+gets a fresh 36-hour window. The 15-minute cron cadence means sending can occur
+on the next run after the due time.
 
 ## Storage and worker contract
 
@@ -50,8 +52,9 @@ keys and stale-claim recovery retain their existing behavior.
 
 The database suite executes the actual migrations in a disposable PGlite
 PostgreSQL runtime. It checks legacy preservation, server-managed fields,
-permissions, 47h59m/48h boundaries, stable schedules, emergency/no-caregiver
-paths, mixed timings, repeated claims, safety cancellation, and a fresh cycle.
+permissions, 47h59m/48h boundaries, stable schedules, emergency responses,
+caregiver replacement, mixed timings, repeated claims, safety cancellation,
+and a fresh cycle.
 PGlite serializes queries; this is not a concurrent multi-connection lock test.
 
 Install the test-only runtime outside the mobile project, then run:

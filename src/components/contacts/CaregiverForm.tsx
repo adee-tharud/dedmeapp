@@ -84,10 +84,9 @@ export function CaregiverForm({ onSubmit, submitLabel, submitting, disabled = fa
           accessibilityState={{ disabled: disabled || submitting, expanded: showRelationships }}
           disabled={disabled || submitting}
         >
-          <Text style={relationship ? styles.dropdownSelected : styles.dropdownPlaceholder}>
+          <Text style={[styles.dropdownText, relationship ? styles.dropdownSelected : styles.dropdownPlaceholder]}>
             {relationship || 'Choose one'}
           </Text>
-          <Text style={styles.dropdownChevron}>{showRelationships ? '▲' : '▼'}</Text>
         </TouchableOpacity>
         {showRelationships && (
           <View style={styles.pickerList}>
@@ -120,7 +119,6 @@ export function CaregiverForm({ onSubmit, submitLabel, submitting, disabled = fa
         accessibilityState={{ disabled: !ready, busy: submitting }}
       >
         {submitting ? <ActivityIndicator color={colors.white} /> : <Text style={styles.buttonText}>{submitLabel}</Text>}
-        {!submitting && <Text style={styles.buttonArrow}>→</Text>}
       </TouchableOpacity>
     </View>
   );
@@ -131,13 +129,13 @@ const styles = StyleSheet.create({
   dropdownContainer: { gap: spacing[2] },
   dropdownLabel: { fontSize: fontSizes.sm, fontWeight: fontWeights.bold, color: colors.brand[900] },
   dropdown: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    alignItems: 'center', justifyContent: 'center',
     backgroundColor: colors.white, borderRadius: radii.lg, borderWidth: 1.5,
     borderColor: colors.grey[200], paddingHorizontal: spacing[4], paddingVertical: spacing[4],
   },
-  dropdownPlaceholder: { fontSize: fontSizes.md, color: colors.grey[400] },
-  dropdownSelected: { fontSize: fontSizes.md, color: colors.brand[900], fontWeight: fontWeights.medium },
-  dropdownChevron: { fontSize: fontSizes.xs, color: colors.grey[400] },
+  dropdownText: { textAlign: 'center', fontSize: fontSizes.md },
+  dropdownPlaceholder: { color: colors.grey[400] },
+  dropdownSelected: { color: colors.brand[900], fontWeight: fontWeights.medium },
   pickerList: {
     backgroundColor: colors.white, borderRadius: radii.lg, borderWidth: 1.5,
     borderColor: colors.grey[200], overflow: 'hidden', marginTop: -spacing[2],
@@ -150,11 +148,10 @@ const styles = StyleSheet.create({
   pickerItemText: { fontSize: fontSizes.md, color: colors.brand[900] },
   pickerItemTextActive: { fontWeight: fontWeights.bold, color: colors.brand[700] },
   button: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing[3],
+    alignItems: 'center', justifyContent: 'center',
     backgroundColor: colors.brand[600], borderRadius: radii.full, minHeight: 56,
     width: '100%', marginTop: spacing[4],
   },
   buttonDisabled: { opacity: 0.5 },
-  buttonText: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.white },
-  buttonArrow: { fontSize: fontSizes.lg, color: colors.white },
+  buttonText: { textAlign: 'center', fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.white },
 });

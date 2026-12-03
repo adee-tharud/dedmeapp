@@ -56,6 +56,10 @@ async function accept(owner, caregiver) {
 async function messages(owner,timings=['full_plan','longer_wait']) {
   const ids=[];
   await role('authenticated',owner.id);
+  await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [owner.id]);
+  await db.exec('RESET ROLE');
+  await sql("UPDATE check_ins SET checked_in_at=now()-interval '5 days' WHERE user_id=$1", [owner.id]);
+  await role('authenticated',owner.id);
   for (const timing of timings) {
     const id=await scalar("INSERT INTO messages(user_id,recipient_name,recipient_email,body,timing_type) VALUES ($1,'Test','nobody@example.test','synthetic',$2) RETURNING id",[owner.id,timing]);
     await sql("UPDATE messages SET status='active' WHERE id=$1",[id]); ids.push(id);
@@ -65,6 +69,14 @@ async function messages(owner,timings=['full_plan','longer_wait']) {
 async function event(owner,age='0 hours') {
   await role();
   return scalar("INSERT INTO escalation_events(user_id,stage,created_at) VALUES ($1,'stage_3',now()-$2::interval) RETURNING id",[owner.id,age]);
+}
+
+async function acceptBeforeEscalation(owner, caregiver) {
+  const link = await accept(owner, caregiver);
+  await db.exec('RESET ROLE');
+  await sql("UPDATE caregivers SET accepted_at=now()-interval '5 days' WHERE id=$1", [link.id]);
+  await role();
+  return link;
 }
 
 test('removes permissive write drift, anonymous table access, and API truncate/trigger privileges',async()=>{
@@ -83,6 +95,7 @@ test('client cannot supply check-in identity/time, spam inserts, or write across
   const owner=await user(), other=await user();
   await role('authenticated',owner.id);
   await assert.rejects(sql("INSERT INTO check_ins(user_id,checked_in_at) VALUES ($1,'2099-01-01')",[owner.id]),/permission denied/);
+  await assert.rejects(sql('INSERT INTO check_ins(user_id,member_initiated) VALUES ($1,true)', [owner.id]), /permission denied/);
   const timestamp=await scalar('INSERT INTO check_ins(user_id) VALUES ($1) RETURNING checked_in_at',[owner.id]);
   assert.ok(Math.abs(timestamp.getTime()-Date.now())<5000);
   await assert.rejects(sql('INSERT INTO check_ins(user_id) VALUES ($1)',[owner.id]),/wait a minute/);
@@ -90,7 +103,9 @@ test('client cannot supply check-in identity/time, spam inserts, or write across
 });
 
 test('database protects old direct worker claims as well as the RPC, including check-in cancellation',async()=>{
-  const owner=await user(), ids=await messages(owner), e=await event(owner);
+  const owner=await user();
+  await acceptBeforeEscalation(owner, await user());
+  const ids=await messages(owner), e=await event(owner,'37 hours');
   assert.equal(await scalar("SELECT claim_stage_3_outcome($1,'delivered')",[e]),true);
   assert.equal((await sql("UPDATE messages SET status='sending',delivery_started_at=now() WHERE id=$1 RETURNING id",[ids[1]])).length,0);
   assert.equal((await sql('SELECT * FROM claim_scheduled_message($1,$2)',[e,ids[1]])).length,0);
@@ -101,7 +116,9 @@ test('database protects old direct worker claims as well as the RPC, including c
 });
 
 test('keeps first attempt across release/retry and stops claims past the provider window',async()=>{
-  const owner=await user(), [id]=await messages(owner,['full_plan']), e=await event(owner);
+  const owner=await user();
+  await acceptBeforeEscalation(owner, await user());
+  const [id]=await messages(owner,['full_plan']), e=await event(owner,'37 hours');
   assert.equal(await scalar("SELECT claim_stage_3_outcome($1,'delivered')",[e]),true);
   assert.equal((await sql('SELECT * FROM claim_scheduled_message($1,$2)',[e,id])).length,1);
   const first=await scalar('SELECT delivery_first_attempt_at FROM messages WHERE id=$1',[id]);
@@ -209,7 +226,7 @@ test('reset attempts keep independent codes, guesses and grants; no daily quota 
 
 test('deletion freezes old JWT access, definer writes and scheduled sends; retry is idempotent',async()=>{
   const owner=await user(), caregiver=await user(), other=await user();
-  const link=await accept(owner,caregiver), [id]=await messages(owner,['full_plan']), e=await event(owner,'37 hours');
+  const link=await acceptBeforeEscalation(owner,caregiver), [id]=await messages(owner,['full_plan']), e=await event(owner,'37 hours');
   assert.equal(await scalar("SELECT claim_stage_3_outcome($1,'delivered')",[e]),true);
   await role('authenticated',other.id);
   await assert.rejects(sql('SELECT prepare_account_deletion($1)',[owner.id]),/permission denied/);
@@ -468,25 +485,76 @@ test('recovery and deletion handlers use real HTTP/SDK, isolated grants, and fai
   }
  });
 
-test('deleting a caregiver preserves another member’s roster deadline and does not stall or accelerate release',async()=>{
+test('activation requires a personal check-in and a connected caregiver, and drafts can be saved first', async () => {
+  const owner = await user(), caregiver = await user();
+  await role();
+  await sql("INSERT INTO check_ins(user_id) VALUES ($1)", [owner.id]);
+  const invitation = await invite(owner, caregiver);
+  const id = await scalar(`INSERT INTO messages(user_id,recipient_name,recipient_email,body)
+    VALUES ($1,'Test','recipient@example.test','synthetic') RETURNING id`, [owner.id]);
+  const activate = () => sql("UPDATE messages SET status='active' WHERE id=$1", [id]);
+  assert.deepEqual((await sql('SELECT * FROM secret_message_readiness()'))[0], {
+    has_checked_in: false, has_caregiver: false, has_pending_invite: true, caregiver_count: 1,
+  });
+  await assert.rejects(activate(), /Check in once/);
+  assert.equal(await scalar('INSERT INTO check_ins(user_id) VALUES ($1) RETURNING member_initiated', [owner.id]), true);
+  await assert.rejects(activate(), /caregiver must accept/);
+  await role('authenticated', caregiver.id);
+  await sql('SELECT accept_caregiver_invite($1,NULL)', [invitation.invite_token]);
+  assert.equal(await scalar('SELECT has_caregiver FROM secret_message_readiness()'), false);
+  await role('authenticated', owner.id);
+  await activate();
+  assert.equal(await scalar('SELECT status FROM messages WHERE id=$1', [id]), 'active');
+  await sql('SELECT revoke_caregiver($1)', [invitation.id]);
+  assert.equal(await scalar('SELECT has_caregiver FROM secret_message_readiness()'), false);
+  assert.equal(await scalar('SELECT status FROM messages WHERE id=$1', [id]), 'active');
+});
+
+test('losing the last caregiver blocks a scheduled send and the replacement gets a new welfare check',async()=>{
   const owner=await user(), caregiver=await user();
-  await accept(owner,caregiver);const [id]=await messages(owner,['full_plan']);
-  const early=await event(owner), due=await event(owner,'37 hours');
+  await acceptBeforeEscalation(owner,caregiver);const [id,partialId]=await messages(owner);
+  const due=await event(owner,'37 hours');
   const deadline=await scalar('SELECT deadline_at FROM caregiver_confirmations WHERE escalation_event_id=$1',[due]);
+  assert.equal(await scalar("SELECT claim_stage_3_outcome($1,'delivered')",[due]),true);
+  await sql('UPDATE messages SET delivery_due_at=now() WHERE id=$1', [partialId]);
+  assert.equal((await sql('SELECT * FROM claim_scheduled_message($1,$2)',[due,partialId])).length,1);
+  const firstAttempt = await scalar('SELECT delivery_first_attempt_at FROM messages WHERE id=$1', [partialId]);
   await role('authenticated',owner.id);
   await assert.rejects(sql('UPDATE caregiver_confirmations SET caregiver_user_id=NULL WHERE monitored_user_id=$1',[owner.id]),/permission denied/);
   await role();await sql('SELECT prepare_account_deletion($1)',[caregiver.id]);
+  assert.equal((await sql('SELECT * FROM claim_scheduled_message($1,$2)',[due,id])).length,0);
+  assert.equal(await scalar('SELECT open_welfare_check($1)', [due]), null);
   await db.exec("RESET ROLE; SET request.jwt.claim.role=''; SET request.jwt.claim.sub=''");
   await sql('DELETE FROM auth.users WHERE id=$1',[caregiver.id]);
   await role();
   const snapshot=(await sql('SELECT * FROM caregiver_confirmations WHERE escalation_event_id=$1',[due]))[0];
   assert.equal(snapshot.caregiver_user_id,null);assert.equal(snapshot.status,'pending');assert.equal(snapshot.deadline_at.getTime(),deadline.getTime());
   assert.equal(await scalar('SELECT expected_caregiver_count FROM escalation_events WHERE id=$1',[due]),1);
-  assert.equal(await scalar('SELECT stage_3_release_ready_at($1)',[early]),null);
-  assert.ok(await scalar('SELECT stage_3_release_ready_at($1)',[due]));
-  assert.equal(await scalar("SELECT claim_stage_3_outcome($1,'delivered')",[due]),true);
-  assert.equal((await sql('SELECT * FROM claim_scheduled_message($1,$2)',[due,id])).length,1);
-  const future=await event(owner);
-  assert.equal(await scalar('SELECT expected_caregiver_count FROM escalation_events WHERE id=$1',[future]),0);
-  assert.equal(await scalar('SELECT count(*)::int FROM profiles WHERE id=$1',[owner.id]),1);
+  assert.equal(await scalar('SELECT stage_3_release_ready_at($1)',[due]),null);
+
+  const replacement = await user();
+  const inviteLink = await invite(owner, replacement);
+  await role();
+  assert.equal(await scalar('SELECT open_welfare_check($1)', [due]), null);
+  await role('authenticated', replacement.id);
+  await sql('SELECT accept_caregiver_invite($1,NULL)', [inviteLink.invite_token]);
+  await role();
+  assert.equal(await scalar('SELECT stage_3_release_ready_at($1)', [due]), null);
+  assert.equal(await scalar('SELECT open_welfare_check($1)', [due]), null);
+  await sql("UPDATE messages SET delivery_started_at=now()-interval '16 minutes' WHERE id=$1", [partialId]);
+  const fresh = await scalar('SELECT open_welfare_check($1)', [due]);
+  assert.ok(fresh);
+  assert.equal(await scalar('SELECT open_welfare_check($1)', [due]), null);
+  assert.equal(await scalar('SELECT delivery_due_at FROM messages WHERE id=$1', [id]), null);
+  assert.equal(await scalar('SELECT status FROM messages WHERE id=$1', [partialId]), 'active');
+  assert.equal((await scalar('SELECT delivery_first_attempt_at FROM messages WHERE id=$1', [partialId])).getTime(), firstAttempt.getTime());
+  assert.equal(await scalar("SELECT claim_stage_3_outcome($1,'delivered')", [fresh]), false);
+  const freshConfirmation = (await sql('SELECT * FROM caregiver_confirmations WHERE escalation_event_id=$1', [fresh]))[0];
+  assert.equal(freshConfirmation.caregiver_user_id, replacement.id);
+  assert.ok(freshConfirmation.deadline_at.getTime() - Date.now() > 35 * 3600_000);
+  await role('authenticated', replacement.id);
+  await sql("SELECT confirm_welfare_check($1,'person_not_okay')", [freshConfirmation.id]);
+  await role();
+  assert.equal(await scalar("SELECT claim_stage_3_outcome($1,'delivered')", [fresh]), true);
+  assert.equal((await sql('SELECT * FROM claim_scheduled_message($1,$2)', [fresh,id])).length,1);
 });

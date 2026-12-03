@@ -118,7 +118,6 @@ export default function WelcomeScreen() {
             accessibilityLabel="Show me how"
           >
             <Text style={styles.btnText}>Show me how</Text>
-            <Text style={styles.btnArrow}>→</Text>
           </TouchableOpacity>
 
           <Text style={styles.peaceOfMind}>
@@ -284,10 +283,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing[3],
   },
   btn: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing[3],
     backgroundColor: colors.brand[600],
     borderRadius: radii.full,
     paddingVertical: 18,
@@ -299,14 +296,11 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   btnText: {
+    textAlign: 'center',
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
     color: colors.white,
     letterSpacing: 0.2,
-  },
-  btnArrow: {
-    fontSize: fontSizes.lg,
-    color: colors.white,
   },
   peaceOfMind: {
     fontSize: fontSizes.xs,

@@ -9,7 +9,6 @@ import {
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { StepIndicator } from '../../../components/ui/StepIndicator';
 import { Button } from '../../../components/ui/Button';
 import { BackButton } from '@/components/common';
 import { useDraftStore } from '@/features/messages';
@@ -49,16 +48,11 @@ export default function Step3Screen() {
         <View style={{ width: 72 }} />
       </View>
 
-      <View style={styles.stepRow}>
-        <StepIndicator total={4} current={2} />
-      </View>
-
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.stepLabel}>STEP 3 OF 4</Text>
         <Text style={styles.title}>When should it send?</Text>
 
         {/* ── Timing options ────────────────────────────────────────────────  */}
@@ -120,11 +114,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[5], paddingTop: spacing[3], paddingBottom: spacing[2],
   },
   headerTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.brand[900] },
-  stepRow: { alignItems: 'center', paddingBottom: spacing[4] },
   scroll: { flex: 1 },
-  scrollContent: { paddingHorizontal: spacing[6], paddingBottom: spacing[6], gap: spacing[4], flexGrow: 1 },
-  stepLabel: { fontSize: fontSizes.xs, fontWeight: fontWeights.bold, color: colors.brand[600], letterSpacing: 1 },
-  title: { fontSize: fontSizes['3xl'], fontWeight: fontWeights.extrabold, color: colors.brand[900], letterSpacing: -0.6, marginTop: -spacing[2] },
+  scrollContent: { paddingHorizontal: spacing[6], paddingTop: spacing[4], paddingBottom: spacing[6], gap: spacing[4], flexGrow: 1 },
+  title: { fontSize: fontSizes['3xl'], fontWeight: fontWeights.extrabold, color: colors.brand[900], letterSpacing: -0.6 },
 
   options: { gap: spacing[3] },
   optionCard: {

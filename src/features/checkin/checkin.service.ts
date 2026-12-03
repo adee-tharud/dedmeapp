@@ -75,9 +75,8 @@ export async function fetchLatestCheckIn(userId: string): Promise<CheckInRow | n
 /**
  * Record a new check-in for the given user.
  *
- * §8: idempotent — if the user already checked in today, silently skips the
- * insert and returns the existing row. This prevents double-inserts from
- * rapid taps or retried requests.
+ * If the user has already checked in personally today, return their existing
+ * check-in. Internal safety resets do not replace the first personal check-in.
  *
  * §3: user_id is always the authenticated user's id from the session,
  * never a value passed in from untrusted client state.
@@ -91,7 +90,10 @@ export async function recordCheckIn(userId: string): Promise<CheckInRow> {
     .from('check_ins')
     .select('*')
     .eq('user_id', userId)
+    .eq('member_initiated', true)
     .gte('checked_in_at', todayStart.toISOString())
+    .order('checked_in_at', { ascending: false })
+    .limit(1)
     .maybeSingle();
 
   if (existingError) throw existingError;

@@ -24,23 +24,24 @@ import {
   KeyboardAvoidingView,
   ActivityIndicator,
   ScrollView,
-  NativeSyntheticEvent,
-  TextInputKeyPressEventData,
+  type TextInputInstance,
+  type TextInputKeyPressEvent,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 import {
+  getPendingSignup,
   requestPasswordReset,
   resendOtp,
   setHasRegistered,
   verifyOtp,
   verifyPasswordResetOtp,
 } from '@/features/auth';
+import { resendSecondsLeft, signupCodeHasExpired, SIGNUP_CODE_TTL_MS } from '@/features/auth/signup-verification';
 
 const OTP_LENGTH = 6;
-const RESEND_COOLDOWN_SECONDS = 60;
 
 // ── Pear Mark icon ────────────────────────────────────────────────────────────
 function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
@@ -110,27 +111,6 @@ const illustrationStyles = StyleSheet.create({
   },
 });
 
-// ── Step bar ──────────────────────────────────────────────────────────────────
-function StepBar({ isPasswordRecovery }: { isPasswordRecovery: boolean }) {
-  const total = isPasswordRecovery ? 2 : 4;
-  return (
-    <View style={stepStyles.row}>
-      {Array.from({ length: total }).map((_, i) => (
-        <View
-          key={i}
-          style={[stepStyles.pill, i <= (isPasswordRecovery ? 0 : 1) ? stepStyles.active : stepStyles.inactive]}
-        />
-      ))}
-    </View>
-  );
-}
-const stepStyles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: spacing[2] },
-  pill: { height: 4, borderRadius: radii.full },
-  active:   { width: 32, backgroundColor: colors.brand[600] },
-  inactive: { width: 20, backgroundColor: colors.brand[200] },
-});
-
 // ── Mask email helper ─────────────────────────────────────────────────────────
 function maskEmail(email?: string): string {
   if (!email) return 'your email';
@@ -141,24 +121,31 @@ function maskEmail(email?: string): string {
 }
 
 export default function VerifyOtpScreen() {
-  const { email, userId, context } = useLocalSearchParams<{
+  const { email, userId, context, resumed } = useLocalSearchParams<{
     email?: string;
     userId?: string;
     context?: 'signup' | 'email' | 'magiclink' | 'recovery';
+    resumed?: string;
   }>();
   const isPasswordRecovery = context === 'recovery';
+  const isSignup = !context || context === 'signup';
 
   // ── OTP digit state ────────────────────────────────────────────────────────
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
-  const inputRefs = useRef<(TextInput | null)[]>([]);
+  const inputRefs = useRef<(TextInputInstance | null)[]>([]);
 
   // ── UI state ───────────────────────────────────────────────────────────────
   const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
-  const [secondsLeft, setSecondsLeft] = useState(RESEND_COOLDOWN_SECONDS);
+  const [requestedAt, setRequestedAt] = useState<number | null | undefined>(() => isSignup ? undefined : Date.now());
+  const [now, setNow] = useState(Date.now);
+  const requestInFlight = useRef(false);
+  const secondsLeft = resendSecondsLeft(requestedAt ?? null, now);
+  const waitingToResend = secondsLeft > 0;
+  const codeExpired = isSignup && signupCodeHasExpired(requestedAt ?? null, now);
 
   // ── Animation ──────────────────────────────────────────────────────────────
   const [shakeAnim] = useState(() => new Animated.Value(0));
@@ -171,20 +158,32 @@ export default function VerifyOtpScreen() {
     return () => clearTimeout(timer);
   }, []);
 
-  // ── Resend cooldown timer ──────────────────────────────────────────────────
   useEffect(() => {
-    if (secondsLeft <= 0) return;
-    const interval = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [secondsLeft]);
+    if (!isSignup) return;
+    let active = true;
+    const setSignupSendTime = (sentAt: number | null) => {
+      if (!active) return;
+      setRequestedAt(sentAt);
+      setNow(Date.now());
+    };
+    const missingSendTime = resumed === '1' ? null : Date.now();
+    void (email ? getPendingSignup(email) : Promise.resolve(null)).then(pending => {
+      setSignupSendTime(pending && (!userId || pending.userId === userId) ? pending.requestedAt : missingSendTime);
+    }).catch(() => setSignupSendTime(missingSendTime));
+    return () => { active = false; };
+  }, [email, isSignup, resumed, userId]);
+
+  useEffect(() => {
+    if (requestedAt == null) return;
+    const tick = () => setNow(Date.now());
+    const cooldown = waitingToResend ? setInterval(tick, 1000) : undefined;
+    const timeToExpiry = requestedAt + SIGNUP_CODE_TTL_MS - Date.now();
+    const expiry = isSignup && timeToExpiry > 0 ? setTimeout(tick, timeToExpiry) : undefined;
+    return () => {
+      clearInterval(cooldown);
+      clearTimeout(expiry);
+    };
+  }, [isSignup, requestedAt, waitingToResend]);
 
   // ── Trigger shake animation ────────────────────────────────────────────────
   const triggerShake = useCallback(() => {
@@ -200,6 +199,7 @@ export default function VerifyOtpScreen() {
   // ── Verification handler ───────────────────────────────────────────────────
   const handleVerify = useCallback(
     async (codeToVerify?: string) => {
+      if (requestInFlight.current) return;
       const code = codeToVerify ?? digits.join('');
       if (code.length !== OTP_LENGTH) {
         setError('Please enter all 6 digits of the code.');
@@ -210,6 +210,7 @@ export default function VerifyOtpScreen() {
         return;
       }
 
+      requestInFlight.current = true;
       setIsVerifying(true);
       setError('');
       setInfoMessage('');
@@ -248,6 +249,7 @@ export default function VerifyOtpScreen() {
           setError('Invalid or expired code. Please try again.');
         }
       } finally {
+        requestInFlight.current = false;
         setIsVerifying(false);
       }
     },
@@ -300,7 +302,7 @@ export default function VerifyOtpScreen() {
 
   // ── Key press (for backspace navigation) ───────────────────────────────────
   const handleKeyPress = (
-    e: NativeSyntheticEvent<TextInputKeyPressEventData>,
+    e: TextInputKeyPressEvent,
     index: number,
   ) => {
     if (e.nativeEvent.key === 'Backspace') {
@@ -315,12 +317,13 @@ export default function VerifyOtpScreen() {
 
   // ── Resend OTP ─────────────────────────────────────────────────────────────
   const handleResend = async () => {
-    if (secondsLeft > 0 || isResending) return;
+    if (requestedAt === undefined || resendSecondsLeft(requestedAt, Date.now()) > 0 || requestInFlight.current) return;
     if (!email) {
       setError('Cannot resend without an email address. Please go back.');
       return;
     }
 
+    requestInFlight.current = true;
     setIsResending(true);
     setError('');
     setInfoMessage('');
@@ -328,10 +331,11 @@ export default function VerifyOtpScreen() {
     try {
       if (isPasswordRecovery) {
         await requestPasswordReset({ email });
+        setRequestedAt(Date.now());
       } else {
-        await resendOtp(email);
+        setRequestedAt(await resendOtp(email));
       }
-      setSecondsLeft(RESEND_COOLDOWN_SECONDS);
+      setNow(Date.now());
       setInfoMessage('A new code has been sent to your inbox.');
       setDigits(Array(OTP_LENGTH).fill(''));
       inputRefs.current[0]?.focus();
@@ -342,12 +346,16 @@ export default function VerifyOtpScreen() {
         setError('Could not resend code. Please try again.');
       }
     } finally {
+      requestInFlight.current = false;
       setIsResending(false);
     }
   };
 
   const formattedCooldown = `00:${secondsLeft < 10 ? '0' : ''}${secondsLeft}`;
   const isCodeFull = digits.every((d) => d !== '');
+  const codePrompt = codeExpired ? 'Your code has expired. Request a new one for'
+    : resumed === '1' ? 'Enter the latest 6-digit code we emailed to'
+    : 'We sent a 6-digit code to';
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
@@ -366,16 +374,9 @@ export default function VerifyOtpScreen() {
             <Text style={styles.logoText}>pear tap</Text>
           </View>
 
-          {/* ── Step header ──────────────────────────────────────────────── */}
-          <View style={styles.stepHeader}>
-            <View style={styles.stepMeta}>
-              <Text style={styles.stepLabel}>
-                <Text style={styles.stepNumber}>{isPasswordRecovery ? '01 / 02' : '02 / 04'}</Text>
-                {isPasswordRecovery ? '  ·  VERIFY CODE' : '  ·  VERIFY EMAIL'}
-              </Text>
-              <Text style={styles.stepRight}>{isPasswordRecovery ? 'Password reset' : 'Sign up'}</Text>
-            </View>
-            <StepBar isPasswordRecovery={isPasswordRecovery} />
+          <View style={styles.sectionMeta}>
+            <Text style={styles.sectionLabel}>{isPasswordRecovery ? 'VERIFY CODE' : 'VERIFY EMAIL'}</Text>
+            <Text style={styles.sectionContext}>{isPasswordRecovery ? 'Password reset' : 'Sign up'}</Text>
           </View>
 
           {/* ── Email illustration ───────────────────────────────────────── */}
@@ -387,7 +388,7 @@ export default function VerifyOtpScreen() {
               {isPasswordRecovery ? 'Reset your password.' : 'Check your inbox.'}
             </Text>
             <Text style={styles.subtitle}>
-              We sent a 6-digit code to{'\n'}
+              {codePrompt}{'\n'}
               <Text style={styles.emailBold}>{maskEmail(email)}</Text>
             </Text>
 
@@ -427,7 +428,7 @@ export default function VerifyOtpScreen() {
                   keyboardType="number-pad"
                   maxLength={OTP_LENGTH}
                   selectTextOnFocus
-                  editable={!isVerifying}
+                  editable={!isVerifying && !isResending}
                   textContentType={i === 0 ? 'oneTimeCode' : 'none'}
                   autoComplete={i === 0 ? 'sms-otp' : 'off'}
                   textAlign="center"
@@ -440,14 +441,16 @@ export default function VerifyOtpScreen() {
           {/* ── Resend row ───────────────────────────────────────────────── */}
           <View style={styles.resendRow}>
             <Text style={styles.resendPrompt}>Didn&apos;t get an email?{' '}</Text>
-            {secondsLeft > 0 ? (
+            {requestedAt === undefined ? (
+              <Text style={styles.cooldownText}>Checking resend availability…</Text>
+            ) : waitingToResend ? (
               <Text style={styles.cooldownText}>
                 Resend in <Text style={styles.cooldownTimer}>{formattedCooldown}</Text>
               </Text>
             ) : (
               <TouchableOpacity
                 onPress={handleResend}
-                disabled={isResending}
+                disabled={isResending || isVerifying}
                 accessibilityLabel="Resend verification code"
               >
                 {isResending ? (
@@ -486,15 +489,14 @@ export default function VerifyOtpScreen() {
 
           {/* ── Verify button ────────────────────────────────────────────── */}
           <TouchableOpacity
-            style={[styles.btn, (!isCodeFull || isVerifying) && styles.btnDisabled]}
+            style={[styles.btn, (!isCodeFull || isVerifying || isResending) && styles.btnDisabled]}
             activeOpacity={0.88}
             onPress={() => handleVerify()}
-            disabled={!isCodeFull || isVerifying}
+            disabled={!isCodeFull || isVerifying || isResending}
             accessibilityRole="button"
             accessibilityLabel="Verify and continue"
           >
             <Text style={styles.btnText}>Verify &amp; continue</Text>
-            {!isVerifying && <Text style={styles.btnArrow}>→</Text>}
           </TouchableOpacity>
 
           {/* ── Footer hint ──────────────────────────────────────────────── */}
@@ -539,25 +541,17 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
 
-  // Step header
-  stepHeader: {
-    gap: spacing[2],
-  },
-  stepMeta: {
+  sectionMeta: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  stepLabel: {
+  sectionLabel: {
     fontSize: 11,
     color: colors.grey[400],
     letterSpacing: 0.4,
   },
-  stepNumber: {
-    fontWeight: fontWeights.bold,
-    color: colors.brand[600],
-  },
-  stepRight: {
+  sectionContext: {
     fontSize: fontSizes.sm,
     color: colors.grey[400],
   },
@@ -699,10 +693,8 @@ const styles = StyleSheet.create({
 
   // Button
   btn: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing[3],
     backgroundColor: colors.brand[600],
     borderRadius: radii.full,
     paddingVertical: 18,
@@ -717,14 +709,11 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   btnText: {
+    textAlign: 'center',
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
     color: colors.white,
     letterSpacing: 0.2,
-  },
-  btnArrow: {
-    fontSize: fontSizes.lg,
-    color: colors.white,
   },
 
   // Footer

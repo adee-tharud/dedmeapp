@@ -29,6 +29,7 @@ import {
 import { signOutWithPushHandoff } from '@/features/notifications';
 import { useDraftStore } from '@/features/messages/messages.draft.store';
 import { queryClient } from '@/lib/queryClient';
+import { updateProfile } from './profile.service';
 
 /**
  * Sign up a new user with email + password.
@@ -55,7 +56,8 @@ export async function signUp({ name, email, password }: SignUpInput) {
   // Retain only enough non-secret context to resume this confirmation later.
   // This avoids rotating the existing OTP when the user returns to sign-up.
   if (data.user?.id && !data.session) {
-    await savePendingSignup(email, data.user.id);
+    await savePendingSignup({ email, userId: data.user.id, requestedAt: Date.now() })
+      .catch(() => console.warn('[Auth] Could not save signup progress on this device.'));
   }
 
   // Best-effort immediate write to profiles table if user is available
@@ -124,8 +126,17 @@ export async function verifyOtp({ email, token, type }: VerifyOtpInput) {
   if (data?.session) {
     await recordSessionStart();
   }
-  if (type === 'signup') {
-    await clearPendingSignup();
+  if (type === 'signup' && data.session) {
+    // Keep a name edit across the verification handoff so onboarding can
+    // retry saving it using the authenticated session.
+    try {
+      const pending = await getPendingSignup(email);
+      if (pending && pending.userId === data.session.user.id && !pending.editedName) {
+        await clearPendingSignup(pending);
+      }
+    } catch {
+      console.warn('[Auth] Could not clear completed signup progress.');
+    }
   }
   return data;
 }
@@ -142,12 +153,34 @@ export async function resendOtp(email: string) {
   });
   if (error) throw error;
 
-  // A resend explicitly replaces the old OTP, so refresh the local resume
-  // window to stay in sync with the server-side OTP lifetime.
-  const pendingSignup = await getPendingSignup(email);
-  if (pendingSignup) {
-    await savePendingSignup(email, pendingSignup.userId);
+  const requestedAt = Date.now();
+  try {
+    const pendingSignup = await getPendingSignup(email);
+    if (pendingSignup) await savePendingSignup({ ...pendingSignup, requestedAt });
+  } catch {
+    console.warn('[Auth] Could not save the resend time on this device.');
   }
+  return requestedAt;
+}
+
+/** Applies a resumed signup's name edit only to its verified account. */
+export async function finishPendingSignup(userId: string, email: string): Promise<void> {
+  const pending = await getPendingSignup(email);
+  if (!pending || pending.userId !== userId) return;
+
+  if (pending.editedName) {
+    const user = await getAuthUser();
+    if (user?.id !== userId || !user.email_confirmed_at || user.email?.trim().toLowerCase() !== pending.email) {
+      throw new Error('Please sign in to the account you verified.');
+    }
+    if (user.user_metadata.name !== pending.editedName) {
+      const { data, error } = await supabase.auth.updateUser({ data: { name: pending.editedName } });
+      if (error) throw error;
+      if (data.user?.id !== userId) throw new Error('Your account changed. Please sign in again.');
+    }
+    await updateProfile(userId, { name: pending.editedName });
+  }
+  await clearPendingSignup(pending);
 }
 
 async function getFunctionErrorMessage(error: unknown, fallback: string): Promise<string> {

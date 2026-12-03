@@ -21,6 +21,8 @@ import {
 } from './caregivers.service';
 import type { SaveCaregiverInput } from './caregivers.service';
 import { AccountLimitError } from '@/features/limits/account-limits';
+import { messageReadinessKey } from '@/features/messages/message-readiness';
+import { messageKeys } from '@/features/messages/messages.service';
 
 // ── Query key namespace ───────────────────────────────────────────────────────
 
@@ -81,6 +83,7 @@ export function useSaveCaregiver(userId: string) {
         ...(previous ?? []).filter(caregiver => caregiver.id !== saved.id), saved,
       ]);
       void qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) });
+      void qc.invalidateQueries({ queryKey: messageReadinessKey(userId) });
     },
   });
 }
@@ -94,6 +97,7 @@ export function useCancelCaregiverInvite(userId: string) {
       qc.setQueryData<Awaited<ReturnType<typeof getCaregivers>>>(caregiverKeys.byUser(userId), previous =>
         previous?.filter(caregiver => caregiver.id !== caregiverId));
       void qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) });
+      void qc.invalidateQueries({ queryKey: messageReadinessKey(userId) });
     },
     onError: () => {
       void qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) });
@@ -109,6 +113,8 @@ export function useRevokeCaregiver(userId: string) {
       await Promise.all([
         qc.invalidateQueries({ queryKey: caregiverKeys.byUser(userId) }),
         qc.invalidateQueries({ queryKey: ['check_ins', userId] }),
+        qc.invalidateQueries({ queryKey: messageReadinessKey(userId) }),
+        qc.invalidateQueries({ queryKey: messageKeys.byUser(userId) }),
       ]);
     },
   });

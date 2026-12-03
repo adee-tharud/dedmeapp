@@ -35,21 +35,32 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon,authent
     query(f"INSERT INTO auth.users(id,email) VALUES('{owner}','owner@example.test'),('{caregiver}','caregiver@example.test'); UPDATE profiles SET onboarding_completed_at=now(),monitoring_enabled=true; INSERT INTO caregivers(user_id,name,email,status,caregiver_user_id) VALUES('{owner}','Synthetic','caregiver@example.test','accepted','{caregiver}')")
     event = query(f"INSERT INTO escalation_events(user_id,stage) VALUES('{owner}','stage_3') RETURNING id").splitlines()[0]
     deadline = query(f"SELECT deadline_at::text FROM caregiver_confirmations WHERE escalation_event_id='{event}'")
-    holder = subprocess.Popen([pg+'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1'], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    holder.stdin.write(f"BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('{owner}',4812));\n\\echo OWNER_LOCK_HELD\n"); holder.stdin.flush()
-    while 'OWNER_LOCK_HELD' not in holder.stdout.readline():
-        if holder.poll() is not None: raise RuntimeError('lock holder exited')
-    deleter = subprocess.Popen([pg+'psql','-X','-v','ON_ERROR_STOP=1','-c',f"SELECT prepare_account_deletion('{caregiver}'); DELETE FROM auth.users WHERE id='{caregiver}'"], env=dict(env, PGAPPNAME='peartap-synthetic-delete'), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    blocked = False
-    for _ in range(100):
-        blocked = query("SELECT coalesce(bool_or(wait_event='advisory'),false) FROM pg_stat_activity WHERE application_name='peartap-synthetic-delete'") == 't'
-        if blocked or deleter.poll() is not None: break
-        time.sleep(0.05)
-    assert blocked, 'Auth identity unlink must wait for the monitored member lock'
-    assert query(f"SELECT count(*) FROM caregivers WHERE user_id='{owner}' AND caregiver_user_id='{caregiver}'") == '1'
-    holder.stdin.write('COMMIT;\n\\q\n'); holder.stdin.flush(); holder.communicate(timeout=10)
-    _, errors = deleter.communicate(timeout=10)
-    assert deleter.returncode == 0, 'synthetic deletion must complete after the safety lock is released'
+
+    def assert_waits_for_member_lock(statement):
+        global holder, deleter
+        holder = subprocess.Popen([pg+'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1'], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        holder.stdin.write(f"BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('{owner}',4812));\n\\echo OWNER_LOCK_HELD\n")
+        holder.stdin.flush()
+        while 'OWNER_LOCK_HELD' not in holder.stdout.readline():
+            if holder.poll() is not None:
+                raise RuntimeError('lock holder exited')
+        deleter = subprocess.Popen([pg+'psql','-X','-v','ON_ERROR_STOP=1','-c',statement], env=dict(env, PGAPPNAME='peartap-synthetic-delete'), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        blocked = False
+        for _ in range(100):
+            blocked = query("SELECT coalesce(bool_or(wait_event='advisory'),false) FROM pg_stat_activity WHERE application_name='peartap-synthetic-delete'") == 't'
+            if blocked or deleter.poll() is not None:
+                break
+            time.sleep(0.05)
+        assert blocked, 'Caregiver account deletion must wait for the monitored member lock'
+        assert query(f"SELECT count(*) FROM caregivers WHERE user_id='{owner}' AND caregiver_user_id='{caregiver}'") == '1'
+        holder.stdin.write('COMMIT;\n\\q\n')
+        holder.stdin.flush()
+        holder.communicate(timeout=10)
+        _, errors = deleter.communicate(timeout=10)
+        assert deleter.returncode == 0, errors
+
+    assert_waits_for_member_lock(f"SELECT prepare_account_deletion('{caregiver}')")
+    assert_waits_for_member_lock(f"DELETE FROM auth.users WHERE id='{caregiver}'")
     assert query(f"SELECT count(*) FROM caregiver_confirmations WHERE escalation_event_id='{event}' AND caregiver_user_id IS NULL AND status='pending'") == '1'
     assert query(f"SELECT deadline_at::text FROM caregiver_confirmations WHERE escalation_event_id='{event}'") == deadline
     assert query(f"SELECT expected_caregiver_count FROM escalation_events WHERE id='{event}'") == '1'
@@ -103,7 +114,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon,authent
     assert_concurrent_claim_denied(as_account(recipient, f"DELETE FROM public.push_tokens WHERE token='{token}';"))
     assert query(f"SELECT count(*) FROM public.push_tokens WHERE token='{token}'") == '0'
     assert query(f"SELECT previous_user_id FROM pebble_private.push_token_handoffs WHERE token='{token}'") == recipient
-    print(json.dumps({'native_engine': query('SHOW server_version'), 'parallel_sessions': 2, 'identity_unlink_waited_for_member_lock': True, 'roster_deadline_and_count_preserved': True, 'only_one_push_handoff_claim_succeeded': True, 'claim_during_legacy_logout_denied': True, 'real_provider_calls': 0}))
+    print(json.dumps({'native_engine': query('SHOW server_version'), 'parallel_sessions': 2, 'caregiver_freeze_waited_for_member_lock': True, 'identity_unlink_waited_for_member_lock': True, 'roster_deadline_and_count_preserved': True, 'only_one_push_handoff_claim_succeeded': True, 'claim_during_legacy_logout_denied': True, 'real_provider_calls': 0}))
 finally:
     for process in (holder, deleter):
         if process is not None and process.poll() is None: process.kill(); process.wait()

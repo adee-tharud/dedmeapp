@@ -11,7 +11,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { StepIndicator } from '@/components/ui/StepIndicator';
 import { BackButton } from '@/components/common';
 import { completePasswordReset, passwordResetSchema } from '@/features/auth';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
@@ -55,10 +54,6 @@ export default function ResetPasswordScreen() {
           <BackButton onPress={() => router.back()} />
           <Text style={styles.headerTitle}>New password</Text>
           <View style={styles.headerSpacer} />
-        </View>
-
-        <View style={styles.stepRow}>
-          <StepIndicator total={2} current={2} />
         </View>
 
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -113,7 +108,6 @@ const styles = StyleSheet.create({
   },
   headerTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.brand[900] },
   headerSpacer: { width: 72 },
-  stepRow: { alignItems: 'center', paddingVertical: spacing[3] },
   content: { paddingHorizontal: spacing[6], paddingTop: spacing[8], paddingBottom: spacing[10], gap: spacing[6] },
   title: { fontSize: fontSizes['2xl'], fontWeight: fontWeights.extrabold, color: colors.brand[900], letterSpacing: -0.4 },
   subtitle: { fontSize: fontSizes.md, color: colors.grey[500], marginTop: -spacing[4] },

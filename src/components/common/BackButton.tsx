@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   ViewStyle,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme/tokens';
 
 interface BackButtonProps {
@@ -16,10 +15,6 @@ interface BackButtonProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/**
- * Shared app navigation control. Keep the explicit label so the destination
- * is clear to everyone, not only people who recognize the chevron icon.
- */
 export function BackButton({
   onPress,
   label = 'Back',
@@ -34,7 +29,6 @@ export function BackButton({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
     >
-      <Ionicons name="chevron-back" size={18} color={colors.brand[600]} />
       <Text style={styles.label}>{label}</Text>
     </TouchableOpacity>
   );
@@ -42,14 +36,15 @@ export function BackButton({
 
 const styles = StyleSheet.create({
   button: {
-    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     alignSelf: 'flex-start',
     minHeight: 44,
-    paddingRight: spacing[2],
+    minWidth: 44,
+    paddingHorizontal: spacing[2],
   },
   label: {
-    marginLeft: 2,
+    textAlign: 'center',
     fontSize: fontSizes.sm,
     fontWeight: fontWeights.medium,
     color: colors.grey[500],

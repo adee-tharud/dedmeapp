@@ -33,12 +33,12 @@ export default function SafetyPlanScreen() {
     {
       label: `AFTER ANOTHER ${profile?.grace_period_hours ?? 24} HOURS`,
       title: 'Your circle is contacted',
-      description: `After another ${profile?.grace_period_hours ?? 24}-hour window, caregivers are asked to check on you.`,
+      description: `After another ${profile?.grace_period_hours ?? 24}-hour window, your connected caregivers are asked to check on you. If nobody has accepted an invitation, this step waits.`,
     },
     {
       label: 'IF A RESPONSE IS NEEDED',
       title: 'Message-release decision',
-      description: 'An emergency response or the 36-hour caregiver decision window allows delivery. Each message can wait an extra 48 hours. A check-in or caregiver safety resolution cancels pending sends.',
+      description: 'An emergency response or the 36-hour caregiver decision window allows delivery. Each message can wait an extra 48 hours. A check-in or caregiver safety resolution cancels pending sends. Delivery pauses if you lose your last connected caregiver.',
     },
   ];
 

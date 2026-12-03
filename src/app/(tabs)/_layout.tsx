@@ -113,7 +113,6 @@ export default function TabsLayout() {
 
   return (
     <Tabs
-      initialRouteName={userRole === 'caregiver' ? 'caregiver-home' : 'index'}
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
@@ -129,7 +128,7 @@ export default function TabsLayout() {
     >
       {/* Role guards exclude unavailable routes, including incoming deep links. */}
       {/* ── Home (monitored person check-in dashboard) ──────────────────── */}
-      <Tabs.Protected guard={isMember}>
+      <Tabs.Protected guard={isMember} redirectTo="/(tabs)/caregiver-home">
         <Tabs.Screen
           name="index"
           options={{
@@ -146,7 +145,7 @@ export default function TabsLayout() {
       </Tabs.Protected>
 
       {/* ── Watching (caregiver dashboard) ─────────────────────────────── */}
-      <Tabs.Protected guard={isCaregiver}>
+      <Tabs.Protected guard={isCaregiver} redirectTo="/(tabs)">
         <Tabs.Screen
           name="caregiver-home"
           options={{
@@ -160,10 +159,7 @@ export default function TabsLayout() {
             ),
           }}
         />
-      </Tabs.Protected>
-
-      {/* ── Alerts (caregiver) ─────────────────────────────────────────── */}
-      <Tabs.Protected guard={isCaregiver}>
+        {/* ── Alerts (caregiver) ─────────────────────────────────────────── */}
         <Tabs.Screen
           name="alerts"
           options={{
@@ -181,7 +177,7 @@ export default function TabsLayout() {
       </Tabs.Protected>
 
       {/* ── Messages ───────────────────────────────────────────────────── */}
-      <Tabs.Protected guard={isMember}>
+      <Tabs.Protected guard={isMember} redirectTo="/(tabs)/caregiver-home">
         <Tabs.Screen
           name="messages"
           options={{
@@ -195,10 +191,7 @@ export default function TabsLayout() {
             ),
           }}
         />
-      </Tabs.Protected>
-
-      {/* ── Circle / Contacts ──────────────────────────────────────────── */}
-      <Tabs.Protected guard={isMember}>
+        {/* ── Circle / Contacts ──────────────────────────────────────────── */}
         <Tabs.Screen
           name="contacts"
           options={{
