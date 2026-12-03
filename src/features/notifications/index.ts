@@ -3,8 +3,6 @@
 
 export { useRegisterPushToken } from './notifications.hooks';
 export {
-  registerPushToken,
-  unregisterPushToken,
-  unregisterStoredPushToken,
+  signOutWithPushHandoff,
   setupAndroidNotificationChannel,
 } from './notifications.service';

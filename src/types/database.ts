@@ -20,6 +20,8 @@ export interface Database {
           grace_period_hours: number;
           /** Null until server-verified PearTap onboarding is complete. */
           onboarding_completed_at: string | null;
+          monitoring_enabled: boolean;
+          deletion_requested_at: string | null;
           created_at: string;
         };
         Insert: {
@@ -102,6 +104,7 @@ export interface Database {
           id: string;
           user_id: string;
           checked_in_at: string;
+          member_initiated: boolean;
         };
         Insert: {
           id?: string;
@@ -215,7 +218,7 @@ export interface Database {
         Row: {
           id: string;
           monitored_user_id: string;
-          caregiver_user_id: string;
+          caregiver_user_id: string | null;
           escalation_event_id: string | null;
           /** 'pending' | 'person_okay' | 'person_not_okay' */
           status: 'pending' | 'person_okay' | 'person_not_okay';
@@ -227,7 +230,7 @@ export interface Database {
         Insert: {
           id?: string;
           monitored_user_id: string;
-          caregiver_user_id: string;
+          caregiver_user_id: string | null;
           escalation_event_id?: string | null;
           status?: 'pending' | 'person_okay' | 'person_not_okay';
           responded_at?: string | null;
@@ -243,7 +246,18 @@ export interface Database {
     };
 
     Views: Record<string, never>;
-    Functions: Record<string, never>;
+    Functions: {
+      account_deletion_pending: { Args: never; Returns: boolean };
+      secret_message_readiness: {
+        Args: never;
+        Returns: {
+          has_checked_in: boolean;
+          has_caregiver: boolean;
+          has_pending_invite: boolean;
+          caregiver_count: number;
+        }[];
+      };
+    };
     Enums: Record<string, never>;
   };
 }

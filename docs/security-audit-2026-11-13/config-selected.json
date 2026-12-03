@@ -1,0 +1,17 @@
+{
+  "source": "CLI config pull into isolated /tmp copy; non-secret selected values",
+  "values": {
+    "[api].max_rows": "1000",
+    "[auth].site_url": "\"deadme://\"",
+    "[auth].additional_redirect_urls": "[]",
+    "[auth].jwt_expiry": "3600",
+    "[auth].enable_refresh_token_rotation": "true",
+    "[auth].enable_anonymous_sign_ins": "false",
+    "[auth].minimum_password_length": "6",
+    "[auth.email].enable_confirmations": "true",
+    "[auth.email].secure_password_change": "false",
+    "[auth.email].otp_expiry": "3600",
+    "[auth.sms].enable_confirmations": "false"
+  },
+  "session_timebox_note": "Exporter did not provide an active session timebox; absence alone does not establish remote session lifetime."
+}

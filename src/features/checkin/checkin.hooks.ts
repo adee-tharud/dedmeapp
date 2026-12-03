@@ -6,6 +6,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchLatestCheckIn, recordCheckIn, checkInKeys } from './checkin.service';
 import { messageKeys } from '@/features/messages/messages.service';
+import { messageReadinessKey } from '@/features/messages/message-readiness';
 
 export { checkInKeys };
 
@@ -37,6 +38,7 @@ export function useRecordCheckIn(userId: string) {
     onSuccess: (data) => {
       qc.setQueryData(checkInKeys.latest(userId), data);
       qc.invalidateQueries({ queryKey: checkInKeys.latest(userId) });
+      qc.invalidateQueries({ queryKey: messageReadinessKey(userId) });
       // Check-ins cancel pending delivery schedules on the server.
       qc.invalidateQueries({ queryKey: messageKeys.all });
     },

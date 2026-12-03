@@ -9,14 +9,17 @@
  *  3. For each overdue user, determine escalation stage using escalation_events (Gap 3).
  *  4. Stage 1 – Push reminder to monitored person (Gap 2).
  *  5. Stage 2 – Second push to monitored person (Gap 2).
- *  6. Stage 3 – Push all accepted caregivers (Gap 4) + create caregiver_confirmations rows.
- *               Messages are NOT delivered immediately — caregivers have 36 h to respond.
+ *  6. Stage 3 – Open a welfare check with connected caregivers and alert them
+ *               by push and email. If the whole roster disconnects, a
+ *               replacement caregiver receives a fresh 36-hour window.
  *  7. processStage3Pending – On each subsequent cron tick:
  *       a. An emergency response or timeout schedules each active message.
  *          Standard messages send now; longer-wait messages send 48 hours later.
  *       b. Only a unanimous 'person_okay' response resolves the escalation.
  *       c. The deadline expires before unanimous confirmation → schedule delivery.
- *  8. Return JSON summary { processed, escalated }.
+ *       d. While waiting, retry pending emails and send one follow-up if nobody responds.
+ *  8. Process due invitation reminders after the welfare checks.
+ *  9. Return JSON summary { processed, escalated }.
  *
  * Security:
  *  - Uses SERVICE_ROLE_KEY (Supabase secret) — bypasses RLS for cross-user reads.
@@ -25,6 +28,7 @@
  *    against the SERVICE_ROLE_KEY secret (pg_cron is configured to send it).
  *
  * Deployment:
+ *   Apply the database migrations before deploying this worker.
  *   supabase functions deploy check-missed-checkins --no-verify-jwt
  *
  * Secrets required:
@@ -41,9 +45,9 @@
  */
 
 // @ts-ignore: Deno npm specifier resolved by Supabase Edge Runtime
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.116.0';
 // @ts-ignore: Deno npm specifier resolved by Supabase Edge Runtime
-import nacl from 'npm:tweetnacl@1';
+import nacl from 'npm:tweetnacl@1.0.3';
 
 // ── Ambient Deno types (for local editor TypeScript environments) ──────────────
 declare const Deno: {
@@ -92,12 +96,32 @@ interface EscalationEvent {
 interface CaregiverConfirmation {
   id: string;
   monitored_user_id: string;
-  caregiver_user_id: string;
+  caregiver_user_id: string | null;
   escalation_event_id: string;
   status: 'pending' | 'person_okay' | 'person_not_okay';
   responded_at: string | null;
   deadline_at: string;
   created_at: string;
+}
+
+interface WelfareCheckEmail {
+  kind: 'initial' | 'follow_up';
+  recipient_email: string;
+  member_name: string;
+}
+
+interface DueInvitationReminder {
+  caregiver_id: string;
+  kind: 'caregiver_24h' | 'caregiver_48h' | 'inviter_48h';
+}
+
+interface InvitationReminder {
+  delivery_id: string;
+  recipient_email: string;
+  inviter_name: string;
+  caregiver_name: string;
+  invite_code: string | null;
+  invite_expires_at: string;
 }
 
 // ── Utility helpers ────────────────────────────────────────────────────────────
@@ -472,12 +496,8 @@ async function fireStage2(supabase: any, user: OverdueUser): Promise<void> {
 /**
  * Stage 3 — Alert caregivers + open welfare-check confirmation gate.
  *
- * This stage NO LONGER delivers messages immediately. Instead it:
- *   1. Pushes a welfare-check notification to every accepted caregiver
- *      with a deep link (data.url = 'peartap://welfare-check/<user_id>').
- *   2. Inserts one caregiver_confirmations row per caregiver
- *      (status = 'pending', deadline_at = now + 36 h).
- *   3. Inserts the escalation_events 'stage_3' row (the completion marker).
+ * The database opens a single Stage 3 event with a 36-hour confirmation roster.
+ * The worker starts email and push dispatch after that roster commits.
  *
  * The actual message delivery is handled on the NEXT cron tick(s) by
  * processStage3Pending(), which reads the confirmation rows and decides:
@@ -493,83 +513,48 @@ async function fireStage3(
   // deno-lint-ignore no-explicit-any
   supabase: any,
   user: OverdueUser,
-): Promise<void> {
-  console.log(`[check-missed-checkins] Firing Stage 3 (welfare-check gate) for user ${user.user_id}`);
-
+  previousEventId: string,
+  resendApiKey: string | null,
+  fromEmail: string,
+): Promise<boolean> {
   const displayName = user.name?.trim() || 'Someone in your circle';
 
-  // ── 1. Fetch all accepted caregivers ──────────────────────────────────────
-  const { data: caregivers, error: cgError } = await supabase
-    .from('caregivers')
-    .select('caregiver_user_id, name')
-    .eq('user_id', user.user_id)
-    .eq('status', 'accepted')
-    .not('caregiver_user_id', 'is', null);
+  // The database trigger commits the event and full caregiver roster together.
+  // A failed roster insert rolls back the event, allowing a clean retry.
+  const { data: eventId, error: evtError } = await supabase.rpc('open_welfare_check', {
+    p_stage_2_event_id: previousEventId,
+  });
+  if (evtError) {
+    console.error(`[check-missed-checkins] Stage 3 creation failed for ${user.user_id}:`, evtError.message);
+  }
+  if (evtError || !eventId) return false;
+  console.log(`[check-missed-checkins] Opened a welfare check for user ${user.user_id}`);
 
-  if (cgError) {
-    console.error(
-      `[check-missed-checkins] Failed to fetch caregivers for ${user.user_id}:`,
-      cgError.message,
-    );
+  const { data: caregivers, error: rosterError } = await supabase
+    .from('caregiver_confirmations')
+    .select('id, caregiver_user_id, status')
+    .eq('escalation_event_id', eventId);
+  if (rosterError) {
+    console.error(`[check-missed-checkins] Cannot read committed caregiver roster:`, rosterError.message);
+    return true;
   }
 
-  // ── 2. Insert stage_3 escalation_events row FIRST so we get its ID ────────
-  const { data: evtRow, error: evtError } = await supabase
-    .from('escalation_events')
-    .insert({ user_id: user.user_id, stage: 'stage_3' })
-    .select('id')
-    .single();
-
-  if (evtError || !evtRow) {
-    console.error(
-      `[check-missed-checkins] Failed to insert stage_3 event for ${user.user_id}:`,
-      evtError?.message,
-    );
-    // Still attempt push notifications even if DB write failed
-  }
-
-  const escalationEventId: string | null = evtRow?.id ?? null;
-  const deadlineAt = new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString();
-
-  // ── 3. Push each caregiver + insert confirmation row ─────────────────────
-  for (const cg of caregivers ?? []) {
-    // Insert confirmation row (service-role bypasses RLS).
-    // The UNIQUE constraint on (monitored_user_id, caregiver_user_id, escalation_event_id)
-    // silently rejects duplicate inserts, making this safe to retry on cron re-runs.
-    if (escalationEventId) {
-      const { error: confirmError } = await supabase
-        .from('caregiver_confirmations')
-        .insert({
-          monitored_user_id:   user.user_id,
-          caregiver_user_id:   cg.caregiver_user_id,
-          escalation_event_id: escalationEventId,
-          status:              'pending',
-          deadline_at:         deadlineAt,
-        });
-
-      if (confirmError) {
-        // code 23505 = unique_violation; expected on cron retry — safe to ignore
-        if (confirmError.code !== '23505') {
-          console.warn(
-            `[check-missed-checkins] Could not insert confirmation row for caregiver ` +
-            `${cg.caregiver_user_id}:`,
-            confirmError.message,
-          );
-        }
+  const emailWork = sendWelfareCheckEmails(supabase, caregivers ?? [], resendApiKey, fromEmail);
+  try {
+    for (const cg of caregivers ?? []) {
+      if (!cg.caregiver_user_id) continue; // identity may have been deleted after the snapshot
+      const caregiverTokens = await getPushTokensForUser(supabase, cg.caregiver_user_id);
+      for (const token of caregiverTokens) {
+        await sendExpoPush(
+          token,
+          '⚠️ Welfare Check Required',
+          `${displayName} has not checked in. Please check on them and confirm their status.`,
+          { url: `${APP_SCHEME}://welfare-check/${user.user_id}` },
+        );
       }
     }
-
-    // Push notification with deep-link data payload
-    const caregiverTokens = await getPushTokensForUser(supabase, cg.caregiver_user_id);
-    for (const token of caregiverTokens) {
-      await sendExpoPush(
-        token,
-        '⚠️ Welfare Check Required',
-        `${displayName} has not checked in. Please check on them and confirm their status.`,
-        // data payload — app reads this to open the welfare-check screen
-        { url: `${APP_SCHEME}://welfare-check/${user.user_id}` },
-      );
-    }
+  } finally {
+    await emailWork;
   }
 
   const cgCount = (caregivers ?? []).length;
@@ -583,8 +568,146 @@ async function fireStage3(
 
   console.log(
     `[check-missed-checkins] Stage 3 fired for user ${user.user_id}. ` +
-    `Caregivers notified: ${cgCount}. Deadline: ${deadlineAt}.`,
+    `Caregivers on roster: ${cgCount}.`,
   );
+  return true;
+}
+
+async function sendWelfareCheckEmails(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  caregivers: Pick<CaregiverConfirmation, 'id' | 'status' | 'caregiver_user_id'>[],
+  resendApiKey: string | null,
+  fromEmail: string,
+): Promise<void> {
+  if (!resendApiKey) return;
+
+  for (const caregiver of caregivers) {
+    if (!caregiver.caregiver_user_id || caregiver.status !== 'pending') continue;
+
+    try {
+      // Recheck the current safety cycle and the recipient's eligibility just
+      // before contacting Resend. A short DB claim prevents overlapping sends.
+      const { data, error } = await supabase.rpc('claim_welfare_check_email', {
+        p_confirmation_id: caregiver.id,
+        p_sender: fromEmail,
+      }).maybeSingle();
+      if (error) {
+        console.error('[check-missed-checkins] Welfare-check email claim failed:', error.message);
+        continue;
+      }
+      const email = data as WelfareCheckEmail | null;
+      if (!email) continue;
+
+      const followUp = email.kind === 'follow_up';
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': `welfare-check/${caregiver.id}/${email.kind}`,
+        },
+        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [email.recipient_email],
+          subject: followUp ? 'PearTap welfare check still pending' : 'PearTap welfare check requested',
+          text: `${followUp ? 'A PearTap welfare check is still pending for' : 'PearTap is asking you to check on'} ${email.member_name} after a missed check-in.\n\n` +
+            'Please try to reach them now. Open PearTap and go to Alerts to report what you find.\n\n' +
+            'If you believe they are in immediate danger, call local emergency services.',
+        }),
+      });
+      if (!response.ok) {
+        console.error('[check-missed-checkins] Welfare-check email rejected by Resend:', response.status);
+        continue;
+      }
+
+      const { error: completionError } = await supabase.rpc('complete_welfare_check_email', {
+        p_confirmation_id: caregiver.id,
+        p_kind: email.kind,
+      });
+      if (completionError) {
+        console.error('[check-missed-checkins] Welfare-check email completion failed:', completionError.message);
+      }
+    } catch (error) {
+      console.error('[check-missed-checkins] Welfare-check email attempt failed:', error instanceof Error ? error.name : 'UnknownError');
+    }
+  }
+}
+
+const inviteExpiryFormatter = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
+  timeZone: 'UTC', timeZoneName: 'short',
+});
+
+async function sendInvitationReminders(
+  supabase: SupabaseClient,
+  resendApiKey: string | null,
+  fromEmail: string,
+): Promise<void> {
+  if (!resendApiKey) return;
+
+  const { data, error } = await supabase.rpc('list_due_invitation_reminders', { p_sender: fromEmail });
+  if (error) {
+    console.error('[check-missed-checkins] Invitation reminder list failed:', error.code);
+    return;
+  }
+
+  const send = async ({ caregiver_id, kind }: DueInvitationReminder) => {
+    try {
+      // Accepting, canceling, or manually resending the invite can invalidate
+      // a candidate picked earlier in the tick. Claim again just before send.
+      const { data: claimed, error: claimError } = await supabase.rpc('claim_invitation_reminder', {
+        p_caregiver_id: caregiver_id, p_kind: kind, p_sender: fromEmail,
+      }).maybeSingle<InvitationReminder>();
+      if (claimError) {
+        console.error('[check-missed-checkins] Invitation reminder claim failed:', claimError.code);
+        return;
+      }
+      if (!claimed) return;
+
+      const expires = inviteExpiryFormatter.format(new Date(claimed.invite_expires_at));
+      const isInviterUpdate = kind === 'inviter_48h';
+      const subject = isInviterUpdate
+        ? 'Your PearTap invitation is still pending'
+        : kind === 'caregiver_24h' ? 'Reminder: Your PearTap invitation' : 'Final reminder: Your PearTap invitation';
+      const body = isInviterUpdate
+        ? `Your invitation to ${claimed.caregiver_name} is still pending and expires on ${expires}.\n\n` +
+          'You can view or manage the invitation in the Circle tab in PearTap.'
+        : `${claimed.inviter_name} invited you to join their PearTap circle. If you’d like to accept, open PearTap, ` +
+          `choose Join as a Caregiver, and enter your invite code before ${expires}.\n\n` +
+          `Invite code: ${claimed.invite_code}\n\nIf you weren’t expecting this invitation, you can ignore this email.`;
+
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': `caregiver-invitation-reminder/${claimed.delivery_id}`,
+        },
+        signal: AbortSignal.timeout(8_000),
+        body: JSON.stringify({ from: fromEmail, to: [claimed.recipient_email], subject, text: body }),
+      });
+      if (!response.ok) {
+        console.error('[check-missed-checkins] Invitation reminder rejected by Resend:', response.status);
+        return;
+      }
+
+      const { error: completionError } = await supabase.rpc('complete_invitation_reminder', {
+        p_delivery_id: claimed.delivery_id,
+      });
+      if (completionError) {
+        console.error('[check-missed-checkins] Invitation reminder completion failed:', completionError.code);
+      }
+    } catch (error) {
+      console.error('[check-missed-checkins] Invitation reminder attempt failed:', error instanceof Error ? error.name : 'UnknownError');
+    }
+  };
+
+  const due = (data ?? []) as DueInvitationReminder[];
+  for (let offset = 0; offset < due.length; offset += 5) {
+    await Promise.all(due.slice(offset, offset + 5).map(send));
+  }
 }
 
 /**
@@ -625,14 +748,15 @@ async function processStage3Pending(
   }
 
   const rows = (confirmations ?? []) as CaregiverConfirmation[];
+  // An older event may have opened without a roster. A connected caregiver
+  // must be assigned a new welfare check before it can advance.
+  if (rows.length === 0) return false;
+
   const now  = new Date();
 
   const hasNotOkay = rows.some(r => r.status === 'person_not_okay');
-  const allOkay = rows.length > 0 && rows.every(r => r.status === 'person_okay');
-  // Deadline: use the minimum deadline_at across all rows
-  const deadline = rows.length > 0
-    ? new Date(Math.min(...rows.map(r => new Date(r.deadline_at).getTime())))
-    : now;
+  const allOkay = rows.every(r => r.status === 'person_okay');
+  const deadline = new Date(Math.min(...rows.map(r => new Date(r.deadline_at).getTime())));
 
   const claimOutcome = async (intendedOutcome: 'delivered' | 'resolved'): Promise<boolean> => {
     const { data, error } = await supabase.rpc('claim_stage_3_outcome', {
@@ -679,16 +803,6 @@ async function processStage3Pending(
     return delivered;
   };
 
-  // No confirmation rows may mean there were no caregivers, or that setup is
-  // incomplete. The database transaction distinguishes those cases and only
-  // permits immediate delivery when there are truly no accepted caregivers.
-  if (rows.length === 0) {
-    console.warn(
-      `[check-missed-checkins] No confirmation rows for ${user.user_id}; evaluating an atomic delivery claim.`,
-    );
-    return await deliverClaimedMessages();
-  }
-
   // ── Priority 1: Emergency response → process per-message schedules ─────────
   if (hasNotOkay) {
     const responder = rows.find(r => r.status === 'person_not_okay')!;
@@ -722,6 +836,8 @@ async function processStage3Pending(
     );
     return await deliverClaimedMessages();
   }
+
+  await sendWelfareCheckEmails(supabase, rows, resendApiKey, fromEmail);
 
   // Still waiting — log remaining time
   const hoursLeft = Math.max(0, (deadline.getTime() - now.getTime()) / (1000 * 60 * 60));
@@ -1088,14 +1204,14 @@ async function processOverdueUser(
     const elapsed = hoursDiff(latestEvent.created_at, now);
     if (elapsed >= gracePeriod) {
       // Stage 3: send alerts + open confirmation gate (no message delivery yet)
-      await fireStage3(supabase, user);
-      return true;
+      return await fireStage3(supabase, user, latestEvent.id, resendApiKey, fromEmail);
     }
     return false;
   }
 
   // stage_3 = confirmation gate open — delegate to processStage3Pending each tick
   if (latestEvent.stage === 'stage_3') {
+    if (await fireStage3(supabase, user, latestEvent.id, resendApiKey, fromEmail)) return true;
     return await processStage3Pending(
       supabase,
       user,
@@ -1143,7 +1259,7 @@ Deno.serve(async (req) => {
     if (!resendApiKey) {
       // Stage 1 and Stage 2 are push-only. Do not suppress a safety reminder
       // merely because the final-message email provider is not configured.
-      console.error('[check-missed-checkins] RESEND_API_KEY is not configured; only final-message delivery is disabled.');
+      console.error('[check-missed-checkins] RESEND_API_KEY is not configured; email delivery is disabled.');
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
@@ -1198,102 +1314,33 @@ Deno.serve(async (req) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    // ── 4. Gap 1: Fetch all profiles that have check_in_frequency_days set ────
-    const { data: profiles, error: profilesError } = await supabase
-      .from('profiles')
-      .select('id, name, check_in_frequency_days, reminder_time, time_zone, grace_period_hours, created_at')
-      .not('check_in_frequency_days', 'is', null);
-
-    if (profilesError) {
-      console.error('[check-missed-checkins] Failed to fetch profiles:', profilesError.message);
-      return new Response(
-        JSON.stringify({ error: 'Failed to fetch profiles.' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    if (!profiles || profiles.length === 0) {
-      console.log('[check-missed-checkins] No profiles with check_in_frequency_days — nothing to do.');
-      return new Response(
-        JSON.stringify({ processed: 0, escalated: 0, durationMs: Date.now() - startTime }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    // ── 4b. Fetch all caregiver_user_ids to exclude from escalation ───────────
-    // When a caregiver signs up they get an auto-created profiles row with
-    // default check_in_frequency_days = 1.  Without this filter the escalation
-    // engine would treat caregivers as overdue monitored persons and fire
-    // Stage 1 / 2 / 3 for them — which is wrong.
-    //
-    // A user is excluded if they appear as caregiver_user_id in ANY caregivers
-    // row (accepted or pending), because even a pending caregiver has signed up
-    // and should not be monitored by this system.
-    const { data: caregiverRows, error: caregiverError } = await supabase
-      .from('caregivers')
-      .select('caregiver_user_id')
-      .not('caregiver_user_id', 'is', null);
-
-    if (caregiverError) {
-      console.error('[check-missed-checkins] Failed to fetch caregiver_user_ids:', caregiverError.message);
-      return new Response(
-        JSON.stringify({ error: 'Failed to fetch caregiver records.' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    const caregiverUserIds = new Set<string>(
-      (caregiverRows ?? []).map((r: { caregiver_user_id: string }) => r.caregiver_user_id),
-    );
-
-    // Filter out profiles that belong to caregiver-only accounts
-    const monitoredProfiles = profiles.filter(
-      (p: { id: string }) => !caregiverUserIds.has(p.id),
-    );
-
-    console.log(
-      `[check-missed-checkins] Total profiles: ${profiles.length}, ` +
-      `Caregivers excluded: ${profiles.length - monitoredProfiles.length}, ` +
-      `Monitored persons: ${monitoredProfiles.length}`,
-    );
-
-    if (monitoredProfiles.length === 0) {
-      console.log('[check-missed-checkins] No monitored persons to process — nothing to do.');
-      return new Response(
-        JSON.stringify({ processed: 0, escalated: 0, durationMs: Date.now() - startTime }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    // ── 5. Gap 1: Fetch last check-in per user (single batch query) ───────────
-    // Fetching all check-ins in one query and building a Map is more efficient
-    // than N per-user queries, especially as the user base grows.
-    const userIds = monitoredProfiles.map((p: { id: string }) => p.id);
-
-    const { data: lastCheckIns, error: checkInError } = await supabase
-      .from('check_ins')
-      .select('user_id, checked_in_at')
-      .in('user_id', userIds)
-      .order('checked_in_at', { ascending: false });
-
-    if (checkInError) {
-      console.error(
-        '[check-missed-checkins] Failed to fetch check_ins:',
-        checkInError.message,
-      );
-      return new Response(
-        JSON.stringify({ error: 'Failed to fetch check-in records.' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    // Build user_id → latest checked_in_at map (results are DESC, first hit = latest)
-    const lastCheckInMap = new Map<string, string>();
-    for (const ci of lastCheckIns ?? []) {
-      if (!lastCheckInMap.has(ci.user_id)) {
-        lastCheckInMap.set(ci.user_id, ci.checked_in_at);
+    // The database returns one latest check-in per enrolled member. Keyset
+    // pages remain complete even when the history exceeds PostgREST's row cap.
+    // Caregiver membership is independent of a member's own monitoring plan.
+    const monitoredProfiles: Array<{
+      id: string; name: string | null; check_in_frequency_days: number;
+      reminder_time: string; time_zone: string; grace_period_hours: number | null;
+      created_at: string; last_check_in: string | null;
+    }> = [];
+    let afterId: string | null = null;
+    for (;;) {
+      const { data: page, error }: {
+        data: typeof monitoredProfiles | null;
+        error: { message: string } | null;
+      } = await supabase.rpc('list_monitored_members', {
+        p_after_id: afterId, p_limit: 200,
+      });
+      if (error) {
+        console.error('[check-missed-checkins] Member page failed:', error.message);
+        return new Response(JSON.stringify({ error: 'Failed to read monitoring state.' }), {
+          status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
       }
+      if (!page?.length) break;
+      monitoredProfiles.push(...page);
+      afterId = page[page.length - 1].id;
     }
+    const lastCheckInMap = new Map(monitoredProfiles.map(p => [p.id, p.last_check_in]));
 
     // ── 6. Gap 1: Determine overdue users ─────────────────────────────────────
     const now = new Date();
@@ -1360,12 +1407,20 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Invitation reminders are ancillary to the safety workflow. Preserve the
+    // cron result even if its reminder query fails unexpectedly.
+    try {
+      await sendInvitationReminders(supabase, resendApiKey, fromEmail);
+    } catch (error) {
+      console.error('[check-missed-checkins] Invitation reminders failed:', error instanceof Error ? error.name : 'UnknownError');
+    }
+
     const durationMs = Date.now() - startTime;
     console.log(
       `[check-missed-checkins] Complete. Processed=${overdueUsers.length}, Escalated=${escalatedCount}, Duration=${durationMs}ms`,
     );
 
-    // ── 8. Return summary ─────────────────────────────────────────────────────
+    // ── 9. Return summary ─────────────────────────────────────────────────────
     return new Response(
       JSON.stringify({ processed: overdueUsers.length, escalated: escalatedCount, durationMs }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },

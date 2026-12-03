@@ -35,6 +35,8 @@ import { avatarInitial } from '@/utils';
 import { useAuth } from '@/features/auth';
 import { useCaregiverWatch, useAcceptCaregiverInvite } from '@/features/contacts';
 
+const addAnotherIconSize = 54;
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 interface WatchedPerson {
@@ -385,7 +387,6 @@ export default function CaregiverHomeScreen() {
                 <Ionicons name="add" size={20} color={colors.brand[600]} />
               </View>
               <Text style={styles.addAnotherText}>Add another person</Text>
-              <Ionicons name="chevron-forward" size={16} color={colors.grey[300]} />
             </TouchableOpacity>
           </View>
         )}
@@ -504,12 +505,13 @@ const styles = StyleSheet.create({
     borderWidth: 1.5, borderColor: colors.grey[200], borderStyle: 'dashed',
   },
   addAnotherIcon: {
-    width: 54, height: 54, borderRadius: radii.lg,
+    width: addAnotherIconSize, height: addAnotherIconSize, borderRadius: radii.lg,
     backgroundColor: colors.caregiver[50],
     alignItems: 'center', justifyContent: 'center', flexShrink: 0,
   },
   addAnotherText: {
-    flex: 1, fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.caregiver[700],
+    flex: 1, paddingEnd: addAnotherIconSize + spacing[4], textAlign: 'center',
+    fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.caregiver[700],
   },
 
   // ── Bottom sheet ─────────────────────────────────────────────────────────────

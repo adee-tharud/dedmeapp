@@ -22,7 +22,7 @@ export const messageKeys = {
   all:    ['messages'] as const,
   byUser: (userId: string) => [...messageKeys.all, userId] as const,
   count:  (userId: string) => [...messageKeys.all, 'count', userId] as const,
-  detail: (id: string)     => [...messageKeys.all, 'detail', id] as const,
+  detail: (id: string, userId: string) => [...messageKeys.all, userId, 'detail', id] as const,
 };
 
 // ── Types ─────────────────────────────────────────────────────────────────────

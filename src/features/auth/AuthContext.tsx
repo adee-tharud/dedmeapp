@@ -27,7 +27,8 @@ import {
 import { getOnboardingStatus, syncProfileTimeZone, type OnboardingStatus } from './profile.service';
 import { getCachedCheckIn, checkInKeys } from '@/features/checkin';
 import { queryClient } from '@/lib/queryClient';
-import { unregisterStoredPushToken } from '@/features/notifications';
+import { signOutWithPushHandoff } from '@/features/notifications';
+import { useDraftStore } from '@/features/messages/messages.draft.store';
 
 interface AuthState {
   session: Session | null;
@@ -57,6 +58,13 @@ const AuthContext = createContext<AuthState>({
 
 async function resolveUserRole(userId: string): Promise<'caregiver' | 'user' | null> {
   try {
+    const { data: profile, error: profileError } = await supabase.from('profiles')
+      .select('monitoring_enabled').eq('id', userId).maybeSingle();
+    if (profileError) throw profileError;
+    if (!profile) return 'user';
+    if (profile.monitoring_enabled) {
+      return 'user';
+    }
     const { count, error } = await supabase
       .from('caregivers')
       .select('id', { count: 'exact', head: true })
@@ -65,7 +73,6 @@ async function resolveUserRole(userId: string): Promise<'caregiver' | 'user' | n
     if (error) throw error;
 
     const role = count && count > 0 ? 'caregiver' : 'user';
-    await setLastUserRole(role);
     return role;
   } catch (error) {
     console.warn('[Auth] Failed to resolve the server-backed user role:', error);
@@ -81,186 +88,88 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [userRole, setUserRole] = useState<'caregiver' | 'user' | null>(null);
 
   useEffect(() => {
-    let isMounted = true;
+    let mounted = true;
+    let revision = 0;
+    const current = (version: number) => mounted && version === revision;
 
-    async function readOnboardingStatus(userId: string): Promise<OnboardingStatus> {
-      try {
-        return await getOnboardingStatus(userId);
-      } catch (error) {
-        // Fail closed: a routing or network failure must never unlock the app.
-        console.error('[Auth] Failed to read onboarding status:', error);
-        return 'incomplete';
-      }
-    }
-
-    // Helper: Validates 30-day session lifetime; signs out if expired
-    async function validateAndApplySession(currentSession: Session | null): Promise<Session | null> {
-      if (!currentSession) {
-        await clearSessionMetadata();
+    const enqueue = (_event: string, nextSession: Session | null) => {
+      if (!mounted) return;
+      const version = ++revision;
+      const nextOwner = nextSession?.user.id ?? null;
+      if (useDraftStore.getState().ownerId !== nextOwner) {
+        useDraftStore.getState().bindToUser(nextOwner);
+        void queryClient.cancelQueries();
         queryClient.clear();
-        return null;
+        setSession(null);
+        setOnboardingStatus(null);
+        setUserRole(null);
+        setIsLoading(true);
       }
-
-      const expired = await isSessionExpired();
-      if (expired) {
-        console.warn('[Auth] Session exceeded 30-day limit. Terminating session.');
-        await unregisterStoredPushToken();
-        await clearSessionMetadata();
-        queryClient.clear();
-        await supabase.auth.signOut();
-        return null;
+      if (!nextSession) {
+        setSession(null); setOnboardingStatus(null); setUserRole(null); setIsLoading(false);
       }
-
-      // If session exists in Supabase but start timestamp hasn't been stamped, record it now
-      const startTime = await getSessionStartTime();
-      if (startTime === null) {
-        await recordSessionStart();
-      }
-
-      return currentSession;
-    }
-
-    // 1. Initial hydration on app launch
-    async function initAuth() {
-      try {
-        const [sessionRes, registered] = await Promise.all([
-          supabase.auth.getSession(),
-          getHasRegistered(),
-        ]);
-
-        const activeSession = await validateAndApplySession(sessionRes.data.session);
-        const [activeOnboardingStatus, activeRole] = activeSession?.user?.id
-          ? await Promise.all([
-              readOnboardingStatus(activeSession.user.id),
-              resolveUserRole(activeSession.user.id),
-            ])
-          : [null, null];
-        if (isMounted) {
-          setSession(activeSession);
-          setOnboardingStatus(activeOnboardingStatus);
-          const isRegistered = registered || !!activeSession;
-          setHasRegisteredState(isRegistered);
-          if (activeSession) {
-            await setHasRegistered(true);
-            setUserRole(activeRole);
-
-            // Pre-seed React Query cache with local check-in timestamp before any screen mounts
-            if (activeSession.user?.id) {
-              const cachedTimestamp = await getCachedCheckIn(activeSession.user.id);
-              if (cachedTimestamp) {
-                queryClient.setQueryData(checkInKeys.latest(activeSession.user.id), {
-                  id: 'cached',
-                  user_id: activeSession.user.id,
-                  checked_in_at: cachedTimestamp,
-                  created_at: cachedTimestamp,
-                });
-              }
-            }
-          } else {
-            setUserRole(null);
-            queryClient.clear();
+      // Supabase holds its auth lock inside the callback. All awaited auth and
+      // profile operations run in a later task, outside that lock.
+      setTimeout(() => {
+        void (async () => {
+          if (!current(version)) return;
+          if (!nextSession) { await clearSessionMetadata(); return; }
+          const expired = await isSessionExpired();
+          if (!current(version)) return;
+          if (expired) {
+            useDraftStore.getState().bindToUser(null);
+            void queryClient.cancelQueries(); queryClient.clear();
+            await signOutWithPushHandoff(nextSession.user.id, async () => {
+              if (!current(version)) return;
+              await clearSessionMetadata();
+              if (!current(version)) return;
+              await supabase.auth.signOut();
+            });
+            return;
           }
-        }
-      } catch (err) {
-        console.error('[Auth] Failed to initialize session from SecureStore:', err);
-        if (isMounted) {
-          setSession(null);
-          setOnboardingStatus(null);
-          queryClient.clear();
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    initAuth();
-
-    // 2. Supabase auth state change listener (entire app lifetime)
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, newSession) => {
-        if (!isMounted) return;
-
-        if (event === 'SIGNED_OUT' || !newSession) {
-          await clearSessionMetadata();
-          queryClient.clear();
-          if (isMounted) {
-            setSession(null);
-            setOnboardingStatus(null);
-            setIsLoading(false);
-          }
-        } else if (event === 'SIGNED_IN') {
-          await recordSessionStart();
-          await setHasRegistered(true);
-          const [nextOnboardingStatus, nextRole] = await Promise.all([
-            readOnboardingStatus(newSession.user.id),
-            resolveUserRole(newSession.user.id),
+          const startTime = await getSessionStartTime();
+          if (!current(version)) return;
+          if (startTime === null) await recordSessionStart();
+          const [status, role, cachedTimestamp] = await Promise.all([
+            getOnboardingStatus(nextSession.user.id), resolveUserRole(nextSession.user.id), getCachedCheckIn(nextSession.user.id),
           ]);
-          if (isMounted) {
-            setSession(newSession);
-            setOnboardingStatus(nextOnboardingStatus);
-            setUserRole(nextRole);
-            setHasRegisteredState(true);
-            setIsLoading(false);
+          if (!current(version)) return;
+          if (role) await setLastUserRole(role);
+          await setHasRegistered(true);
+          if (!current(version)) return;
+          setSession(nextSession); setOnboardingStatus(status); setUserRole(role);
+          setHasRegisteredState(true); setIsLoading(false);
+          if (cachedTimestamp && status !== 'pending_deletion') {
+            queryClient.setQueryData(checkInKeys.latest(nextSession.user.id), {
+              id: 'cached', user_id: nextSession.user.id, checked_in_at: cachedTimestamp, created_at: cachedTimestamp,
+            });
           }
-        } else if (event === 'TOKEN_REFRESHED') {
-          // Token refreshed in background: ensure overall 30-day window hasn't expired
-          const expired = await isSessionExpired();
-          if (expired) {
-            console.warn('[Auth] Refreshed token rejected: 30-day session expired.');
-            await unregisterStoredPushToken();
-            await clearSessionMetadata();
+        })().catch(error => {
+          console.error('[Auth] Could not resolve account state:', error);
+          if (current(version)) {
+            useDraftStore.getState().bindToUser(null);
             queryClient.clear();
-            await supabase.auth.signOut();
-            if (isMounted) {
-              setSession(null);
-              setOnboardingStatus(null);
-              setIsLoading(false);
-            }
-          } else {
-            if (isMounted) {
-              setSession(newSession);
-              setIsLoading(false);
-            }
+            setSession(null); setOnboardingStatus(null); setUserRole(null); setIsLoading(false);
           }
-        } else {
-          if (isMounted) {
-            setSession(newSession);
-            setIsLoading(false);
-          }
-        }
-      },
-    );
-
-    // 3. AppState listener: re-verify 30-day expiry when app returns from background
-    const handleAppStateChange = async (nextAppState: AppStateStatus) => {
-      if (nextAppState === 'active') {
-        const { data } = await supabase.auth.getSession();
-        if (data.session) {
-          const expired = await isSessionExpired();
-          if (expired) {
-            console.warn('[Auth] Session expired while app was backgrounded. Terminating.');
-            await unregisterStoredPushToken();
-            await clearSessionMetadata();
-            queryClient.clear();
-            await supabase.auth.signOut();
-            if (isMounted) {
-              setSession(null);
-              setOnboardingStatus(null);
-            }
-          }
-        }
-      }
+        });
+      }, 0);
     };
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => enqueue(event, nextSession));
+    // INITIAL_SESSION normally supplies hydration; this also handles SDK startup failures.
+    void Promise.all([supabase.auth.getSession(), getHasRegistered()]).then(([result, registered]) => {
+      if (!mounted) return;
+      setHasRegisteredState(previous => previous || registered);
+      if (revision === 0) enqueue('INITIAL_SESSION', result.data.session);
+    }).catch(() => { if (mounted && revision === 0) enqueue('INITIAL_SESSION', null); });
 
-    const appStateSubscription = AppState.addEventListener('change', handleAppStateChange);
-
-    return () => {
-      isMounted = false;
-      subscription.unsubscribe();
-      appStateSubscription.remove();
-    };
+    const appStateSubscription = AppState.addEventListener('change', (state: AppStateStatus) => {
+      if (state !== 'active') return;
+      const version = revision;
+      void supabase.auth.getSession().then(({ data }) => {
+        if (current(version)) enqueue('INITIAL_SESSION', data.session);
+      });
+    });
+    return () => { mounted = false; revision++; subscription.unsubscribe(); appStateSubscription.remove(); };
   }, []);
 
   // Keep the server-side reminder schedule aligned with the member's local
@@ -278,7 +187,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     try {
       const nextStatus = await getOnboardingStatus(session.user.id);
-      setOnboardingStatus(nextStatus);
+      if (useDraftStore.getState().ownerId === session.user.id) setOnboardingStatus(nextStatus);
       return nextStatus;
     } catch (error) {
       console.error('[Auth] Failed to refresh onboarding status:', error);
@@ -294,7 +203,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     const nextRole = await resolveUserRole(session.user.id);
-    setUserRole(nextRole);
+    if (useDraftStore.getState().ownerId === session.user.id) {
+      setUserRole(nextRole);
+      if (nextRole) await setLastUserRole(nextRole);
+    }
     return nextRole;
   }
 

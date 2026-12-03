@@ -1,0 +1,7 @@
+{
+  "declared_differences": [],
+  "expected": {
+    "minimum_password_length": 8,
+    "secure_password_change": true
+  }
+}

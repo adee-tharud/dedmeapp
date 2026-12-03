@@ -1,0 +1,37 @@
+{
+  "scope": "Local PostgreSQL + source/state replay; no live services",
+  "results": [
+    {
+      "id": "S01",
+      "observed": "Authenticated caller can store a future check-in timestamp."
+    },
+    {
+      "id": "S02",
+      "observed": "One account fills a capped global check-in page, hiding a second account's current check-in."
+    },
+    {
+      "id": "S07",
+      "observed": "A different-email account can redeem the invite and read the member profile."
+    },
+    {
+      "id": "S06",
+      "observed": "The owner cannot delete or update an accepted caregiver link."
+    },
+    {
+      "id": "S10",
+      "observed": "A member with an accepted caregiver is excluded by the worker filter after also accepting someone else's invitation."
+    },
+    {
+      "id": "S03",
+      "observed": "Two requests exhaust the daily quota; five wrong guesses invalidate the remaining code."
+    },
+    {
+      "control": "PASS",
+      "observed": "Cross-account check-in writes, client delivery/reset RPCs, and anonymous reset-state reads blocked."
+    },
+    {
+      "id": "S04",
+      "observed": "Actual Zustand draft singleton retains plaintext and recipient; auth paths contain no reset."
+    }
+  ]
+}

@@ -4,21 +4,20 @@
  *   A) Someone who needs safety monitoring (the existing flow), or
  *   B) A caregiver joining via an invite code (new flow).
  *
- * No functional code here — navigation only.
- * Functional wiring (saving role intent) comes in the next phase.
+ * A name edited during signup is saved here using the verified session.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
-import { useAuth } from '@/features/auth';
+import { finishPendingSignup, useAuth } from '@/features/auth';
 
 // ── Pear Mark icon ────────────────────────────────────────────────────────────
 function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
@@ -64,26 +63,6 @@ function HandsIcon({ color = colors.brand[600] }: { color?: string }) {
   );
 }
 
-// ── Step bar ──────────────────────────────────────────────────────────────────
-function StepBar() {
-  return (
-    <View style={stepStyles.row}>
-      {[0, 1, 2, 3].map((i) => (
-        <View
-          key={i}
-          style={[stepStyles.pill, i <= 2 ? stepStyles.active : stepStyles.inactive]}
-        />
-      ))}
-    </View>
-  );
-}
-const stepStyles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: spacing[2] },
-  pill: { height: 4, borderRadius: radii.full },
-  active:   { width: 32, backgroundColor: colors.brand[600] },
-  inactive: { width: 20, backgroundColor: colors.brand[200] },
-});
-
 // ── Role card data ────────────────────────────────────────────────────────────
 const ROLES = [
   {
@@ -104,24 +83,39 @@ type RoleKey = 'member' | 'caregiver';
 
 // ── Screen ────────────────────────────────────────────────────────────────────
 export default function RoleSelectScreen() {
-  const params = useLocalSearchParams<{ userId?: string }>();
   const { user } = useAuth();
-  const userId = user?.id ?? params.userId;
   const [selected, setSelected] = useState<RoleKey | null>(null);
+  const [nameSave, setNameSave] = useState<{ userId: string; saved: boolean }>();
+  const [nameSaveAttempt, setNameSaveAttempt] = useState(0);
+  const verifiedId = user?.id;
+  const verifiedEmail = user?.email;
+  const canContinue = !!verifiedId && (!verifiedEmail || (nameSave?.userId === verifiedId && nameSave.saved));
+  const nameSaveFailed = !!verifiedId && nameSave?.userId === verifiedId && !nameSave.saved;
+
+  useEffect(() => {
+    if (!verifiedId || !verifiedEmail) return;
+    let active = true;
+    void finishPendingSignup(verifiedId, verifiedEmail).then(() => {
+      if (active) setNameSave({ userId: verifiedId, saved: true });
+    }).catch(() => {
+      if (active) setNameSave({ userId: verifiedId, saved: false });
+    });
+    return () => { active = false; };
+  }, [verifiedId, verifiedEmail, nameSaveAttempt]);
 
   const handleContinue = () => {
-    if (!selected) return;
+    if (!selected || !canContinue) return;
     if (selected === 'member') {
       // Explain the trusted-circle alert immediately before caregiver setup.
       router.push({
         pathname: '/(onboarding)/trusted-circle',
-        params: { userId },
+        params: { userId: verifiedId },
       });
     } else {
       // New caregiver invite-code flow
       router.push({
         pathname: '/(onboarding)/caregiver-join',
-        params: { userId },
+        params: { userId: verifiedId },
       });
     }
   };
@@ -142,16 +136,9 @@ export default function RoleSelectScreen() {
           <Text style={styles.logoText}>pear tap</Text>
         </View>
 
-        {/* ── Step header ──────────────────────────────────────────────── */}
-        <View style={styles.stepHeader}>
-          <View style={styles.stepMeta}>
-            <Text style={styles.stepLabel}>
-              <Text style={styles.stepNumber}>03 / 04</Text>
-              {'  ·  YOUR ROLE'}
-            </Text>
-            <Text style={styles.stepRight}>Sign up</Text>
-          </View>
-          <StepBar />
+        <View style={styles.sectionMeta}>
+          <Text style={styles.sectionLabel}>YOUR ROLE</Text>
+          <Text style={styles.sectionContext}>Sign up</Text>
         </View>
 
         {/* ── Heading ──────────────────────────────────────────────────── */}
@@ -198,16 +185,24 @@ export default function RoleSelectScreen() {
         <View style={styles.spacer} />
 
         {/* ── Continue button ──────────────────────────────────────────── */}
+        {nameSaveFailed && (
+          <Text style={styles.nameSaveError} accessibilityRole="alert">
+            Your email is verified. We couldn’t save your updated name.
+          </Text>
+        )}
         <TouchableOpacity
-          style={[styles.btn, !selected && styles.btnDisabled]}
-          onPress={handleContinue}
-          disabled={!selected}
+          style={[styles.btn, !nameSaveFailed && (!selected || !canContinue) && styles.btnDisabled]}
+          onPress={nameSaveFailed ? () => {
+            setNameSave(undefined);
+            setNameSaveAttempt(attempt => attempt + 1);
+          } : handleContinue}
+          disabled={!nameSaveFailed && (!selected || !canContinue)}
           activeOpacity={0.88}
           accessibilityRole="button"
-          accessibilityLabel="Continue"
         >
-          <Text style={styles.btnText}>Continue</Text>
-          <Text style={styles.btnArrow}>→</Text>
+          <Text style={styles.btnText}>
+            {nameSaveFailed ? 'Retry saving name' : canContinue ? 'Continue' : 'Finishing signup…'}
+          </Text>
         </TouchableOpacity>
 
         {/* ── Footer note ──────────────────────────────────────────────── */}
@@ -220,6 +215,12 @@ export default function RoleSelectScreen() {
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
+  nameSaveError: {
+    color: colors.danger,
+    fontSize: fontSizes.sm,
+    marginBottom: spacing[3],
+    textAlign: 'center',
+  },
   safe: {
     flex: 1,
     backgroundColor: colors.white,
@@ -247,26 +248,18 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
 
-  // Step header
-  stepHeader: {
-    gap: spacing[2],
-    marginBottom: spacing[5],
-  },
-  stepMeta: {
+  sectionMeta: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: spacing[5],
   },
-  stepLabel: {
+  sectionLabel: {
     fontSize: 11,
     color: colors.grey[400],
     letterSpacing: 0.4,
   },
-  stepNumber: {
-    fontWeight: fontWeights.bold,
-    color: colors.brand[600],
-  },
-  stepRight: {
+  sectionContext: {
     fontSize: fontSizes.sm,
     color: colors.grey[400],
   },
@@ -360,10 +353,8 @@ const styles = StyleSheet.create({
 
   // Button
   btn: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing[3],
     backgroundColor: colors.brand[600],
     borderRadius: radii.full,
     paddingVertical: 18,
@@ -378,14 +369,11 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   btnText: {
+    textAlign: 'center',
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
     color: colors.white,
     letterSpacing: 0.2,
-  },
-  btnArrow: {
-    fontSize: fontSizes.lg,
-    color: colors.white,
   },
 
   // Footer

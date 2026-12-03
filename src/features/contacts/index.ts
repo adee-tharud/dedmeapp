@@ -8,6 +8,7 @@ export {
   getCaregiverWatch,
   sendCaregiverInvite,
   cancelCaregiverInvite,
+  revokeCaregiver,
 } from './caregivers.service';
 
 export type {
@@ -22,5 +23,6 @@ export {
   useAcceptCaregiverInvite,
   useResendCaregiverInvite,
   useCancelCaregiverInvite,
+  useRevokeCaregiver,
   caregiverKeys,
 } from './caregivers.hooks';

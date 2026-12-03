@@ -1,6 +1,5 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path, type SvgProps } from 'react-native-svg';
 import OneTapHero from '../../../assets/screenphotoone.svg';
 import SilentProtectionHero from '../../../assets/screenphototwo.svg';
@@ -89,7 +88,6 @@ function PearMark() {
 
 export function FeatureWalkthrough({ step, variant = 'onboarding', onBack, onNext, onSkip }: FeatureWalkthroughProps) {
   const story = STORIES[step];
-  const stepIndex = Object.keys(STORIES).indexOf(step);
   const isOnboarding = variant === 'onboarding';
   const Hero = story.Hero;
 
@@ -113,26 +111,15 @@ export function FeatureWalkthrough({ step, variant = 'onboarding', onBack, onNex
       </View>
 
       <View style={styles.copy}>
-        <Text style={styles.eyebrow}>
-          {isOnboarding && `${String(stepIndex + 1).padStart(2, '0')} / 05   ·   `}
-          {story.eyebrow}
-        </Text>
+        <Text style={styles.eyebrow}>{story.eyebrow}</Text>
         <Text style={styles.title}>{story.title}</Text>
         <Text style={styles.description}>{story.description}</Text>
       </View>
 
       <View style={styles.bottomContent}>
-        {isOnboarding && (
-          <View style={styles.progress} accessibilityLabel={`Step ${stepIndex + 1} of 5`}>
-            {Object.keys(STORIES).map((key, index) => (
-              <View key={key} style={[styles.progressDot, index === stepIndex && styles.progressDotActive]} />
-            ))}
-          </View>
-        )}
         <Button
           label={isOnboarding ? story.nextLabel : 'Write a message'}
           onPress={onNext}
-          rightIcon={<Ionicons name="arrow-forward" size={20} color={colors.white} />}
           style={styles.nextButton}
         />
         <Text style={styles.footer}>{story.footer}</Text>
@@ -144,7 +131,7 @@ export function FeatureWalkthrough({ step, variant = 'onboarding', onBack, onNex
 const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: spacing[5], backgroundColor: colors.grey[50] },
   header: { height: 64, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  backButton: { width: 72 },
+  backButton: { width: 72, alignSelf: 'center' },
   brand: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing[1] },
   brandText: { fontSize: fontSizes.xl, fontWeight: fontWeights.medium, color: colors.brand[900] },
   skipButton: { minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
@@ -155,9 +142,6 @@ const styles = StyleSheet.create({
   title: { fontSize: fontSizes['3xl'], lineHeight: 37, fontWeight: fontWeights.extrabold, letterSpacing: -0.6, color: colors.brand[900] },
   description: { fontSize: fontSizes.md, lineHeight: 23, color: colors.grey[500] },
   bottomContent: { gap: spacing[3], paddingBottom: spacing[2] },
-  progress: { flexDirection: 'row', alignSelf: 'center', alignItems: 'center', gap: 5 },
-  progressDot: { width: 7, height: 7, borderRadius: radii.full, backgroundColor: colors.brand[200] },
-  progressDotActive: { width: 25, backgroundColor: colors.brand[600] },
   nextButton: { width: '100%', borderRadius: radii.lg },
   footer: { minHeight: 28, paddingHorizontal: spacing[2], fontSize: fontSizes.xs, lineHeight: 16, textAlign: 'center', color: colors.grey[500] },
 });

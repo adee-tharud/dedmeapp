@@ -1,0 +1,96 @@
+[
+  {
+    "name": "request-password-reset",
+    "version": 7,
+    "status": "ACTIVE",
+    "verify_jwt": false,
+    "bundle_sha256": "2e25a9d6593d946383b0e4e7545815bbcbccdf5809bded6096a580c6c3f1cb26",
+    "files": [
+      {
+        "name": "request-password-reset/index.ts",
+        "exact_source_match": true
+      },
+      {
+        "name": "_shared/recovery.ts",
+        "exact_source_match": true
+      }
+    ]
+  },
+  {
+    "name": "verify-password-reset-otp",
+    "version": 7,
+    "status": "ACTIVE",
+    "verify_jwt": false,
+    "bundle_sha256": "58f6c3776f022e98b740341bf35cf1d2db74841820e7d90f0e2100fb426c4c7b",
+    "files": [
+      {
+        "name": "verify-password-reset-otp/index.ts",
+        "exact_source_match": true
+      },
+      {
+        "name": "_shared/recovery.ts",
+        "exact_source_match": true
+      }
+    ]
+  },
+  {
+    "name": "complete-password-reset",
+    "version": 7,
+    "status": "ACTIVE",
+    "verify_jwt": false,
+    "bundle_sha256": "f86f74f8ec0b397b9086202b046aa1f7ef957f671acef1ed85f020d5903a8976",
+    "files": [
+      {
+        "name": "complete-password-reset/index.ts",
+        "exact_source_match": true
+      },
+      {
+        "name": "_shared/recovery.ts",
+        "exact_source_match": true
+      }
+    ]
+  },
+  {
+    "name": "delete-account",
+    "version": 1,
+    "status": "ACTIVE",
+    "verify_jwt": false,
+    "bundle_sha256": "53691bc5e3d1251906587dd7156ed11c06e5b553b17c9039dded0d874be0037d",
+    "files": [
+      {
+        "name": "delete-account/index.ts",
+        "exact_source_match": true
+      },
+      {
+        "name": "_shared/recovery.ts",
+        "exact_source_match": true
+      }
+    ]
+  },
+  {
+    "name": "check-missed-checkins",
+    "version": 19,
+    "status": "ACTIVE",
+    "verify_jwt": false,
+    "bundle_sha256": "15a51dbab9b3b94c1824ee9b04ec48fb68557cdea2b64ca9410644819be9aa3c",
+    "files": [
+      {
+        "name": "index.ts",
+        "exact_source_match": true
+      }
+    ]
+  },
+  {
+    "name": "send-caregiver-invite",
+    "version": 20,
+    "status": "ACTIVE",
+    "verify_jwt": true,
+    "bundle_sha256": "174447205354521a7a2b321ea046b5056bced8fe47bf2b99fbe3574d652ebf40",
+    "files": [
+      {
+        "name": "index.ts",
+        "exact_source_match": true
+      }
+    ]
+  }
+]

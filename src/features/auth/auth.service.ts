@@ -22,8 +22,14 @@ import {
   clearPendingPasswordReset,
   getPendingPasswordReset,
   savePendingPasswordReset,
+  savePasswordResetChallenge,
+  getPasswordResetChallenge,
+  clearDeletedAccountStorage,
 } from './session.service';
-import { unregisterStoredPushToken } from '@/features/notifications';
+import { signOutWithPushHandoff } from '@/features/notifications';
+import { useDraftStore } from '@/features/messages/messages.draft.store';
+import { queryClient } from '@/lib/queryClient';
+import { updateProfile } from './profile.service';
 
 /**
  * Sign up a new user with email + password.
@@ -50,7 +56,8 @@ export async function signUp({ name, email, password }: SignUpInput) {
   // Retain only enough non-secret context to resume this confirmation later.
   // This avoids rotating the existing OTP when the user returns to sign-up.
   if (data.user?.id && !data.session) {
-    await savePendingSignup(email, data.user.id);
+    await savePendingSignup({ email, userId: data.user.id, requestedAt: Date.now() })
+      .catch(() => console.warn('[Auth] Could not save signup progress on this device.'));
   }
 
   // Best-effort immediate write to profiles table if user is available
@@ -88,12 +95,16 @@ export async function signIn({ email, password }: SignInInput) {
  * Sign out the current user and clear their session and 30-day metadata from SecureStore.
  */
 export async function signOut() {
-  // Must run before Supabase invalidates the JWT; the delete policy then limits
-  // cleanup to this account's registered device token.
-  await unregisterStoredPushToken();
-  await clearSessionMetadata();
-  const { error } = await supabase.auth.signOut();
-  if (error) throw error;
+  const { data } = await supabase.auth.getSession();
+  useDraftStore.getState().bindToUser(null);
+  await queryClient.cancelQueries();
+  queryClient.clear();
+  const pushReleased = await signOutWithPushHandoff(data.session?.user.id, async () => {
+    await Promise.allSettled([clearSessionMetadata(), clearPendingPasswordReset()]);
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
+  });
+  return { pushReleased };
 }
 
 /**
@@ -115,8 +126,17 @@ export async function verifyOtp({ email, token, type }: VerifyOtpInput) {
   if (data?.session) {
     await recordSessionStart();
   }
-  if (type === 'signup') {
-    await clearPendingSignup();
+  if (type === 'signup' && data.session) {
+    // Keep a name edit across the verification handoff so onboarding can
+    // retry saving it using the authenticated session.
+    try {
+      const pending = await getPendingSignup(email);
+      if (pending && pending.userId === data.session.user.id && !pending.editedName) {
+        await clearPendingSignup(pending);
+      }
+    } catch {
+      console.warn('[Auth] Could not clear completed signup progress.');
+    }
   }
   return data;
 }
@@ -133,12 +153,34 @@ export async function resendOtp(email: string) {
   });
   if (error) throw error;
 
-  // A resend explicitly replaces the old OTP, so refresh the local resume
-  // window to stay in sync with the server-side OTP lifetime.
-  const pendingSignup = await getPendingSignup(email);
-  if (pendingSignup) {
-    await savePendingSignup(email, pendingSignup.userId);
+  const requestedAt = Date.now();
+  try {
+    const pendingSignup = await getPendingSignup(email);
+    if (pendingSignup) await savePendingSignup({ ...pendingSignup, requestedAt });
+  } catch {
+    console.warn('[Auth] Could not save the resend time on this device.');
   }
+  return requestedAt;
+}
+
+/** Applies a resumed signup's name edit only to its verified account. */
+export async function finishPendingSignup(userId: string, email: string): Promise<void> {
+  const pending = await getPendingSignup(email);
+  if (!pending || pending.userId !== userId) return;
+
+  if (pending.editedName) {
+    const user = await getAuthUser();
+    if (user?.id !== userId || !user.email_confirmed_at || user.email?.trim().toLowerCase() !== pending.email) {
+      throw new Error('Please sign in to the account you verified.');
+    }
+    if (user.user_metadata.name !== pending.editedName) {
+      const { data, error } = await supabase.auth.updateUser({ data: { name: pending.editedName } });
+      if (error) throw error;
+      if (data.user?.id !== userId) throw new Error('Your account changed. Please sign in again.');
+    }
+    await updateProfile(userId, { name: pending.editedName });
+  }
+  await clearPendingSignup(pending);
 }
 
 async function getFunctionErrorMessage(error: unknown, fallback: string): Promise<string> {
@@ -156,10 +198,12 @@ async function getFunctionErrorMessage(error: unknown, fallback: string): Promis
 
 /** Starts the server-owned email OTP password-reset flow. */
 export async function requestPasswordReset({ email }: PasswordResetRequestInput): Promise<void> {
-  const { error } = await supabase.functions.invoke('request-password-reset', {
+  const { data, error } = await supabase.functions.invoke('request-password-reset', {
     body: { email: email.trim().toLowerCase() },
   });
   if (error) throw new Error(await getFunctionErrorMessage(error, 'Could not start password reset. Please try again.'));
+  if (typeof data?.challenge !== 'string' || !/^[a-f\d]{64}$/.test(data.challenge)) throw new Error('Could not start password reset. Please try again.');
+  await savePasswordResetChallenge(email, data.challenge);
 }
 
 /**
@@ -167,15 +211,17 @@ export async function requestPasswordReset({ email }: PasswordResetRequestInput)
  * grant is kept in SecureStore; the OTP itself is never persisted.
  */
 export async function verifyPasswordResetOtp(email: string, code: string): Promise<void> {
+  const challenge = await getPasswordResetChallenge(email);
+  if (!challenge) throw new Error('Your reset attempt has expired. Please request a new code.');
   const { data, error } = await supabase.functions.invoke('verify-password-reset-otp', {
-    body: { email: email.trim().toLowerCase(), code },
+    body: { email: email.trim().toLowerCase(), challenge, code },
   });
   if (error) throw new Error(await getFunctionErrorMessage(error, 'Could not verify that code. Please try again.'));
   const grant = (data as { grant?: unknown } | null)?.grant;
   if (typeof grant !== 'string' || !/^[a-f\d]{64}$/i.test(grant)) {
     throw new Error('Could not verify that code. Please request a new one.');
   }
-  await savePendingPasswordReset(email, grant);
+  await savePendingPasswordReset(email, challenge, grant);
 }
 
 /** Completes a verified password reset and invalidates the stored reset grant. */
@@ -184,7 +230,7 @@ export async function completePasswordReset({ password }: PasswordResetInput, em
   if (!pendingReset) throw new Error('Your password-reset session has expired. Please start again.');
 
   const { error } = await supabase.functions.invoke('complete-password-reset', {
-    body: { email: pendingReset.email, grant: pendingReset.grant, password },
+    body: { email: pendingReset.email, challenge: pendingReset.challenge, grant: pendingReset.grant, password },
   });
   if (error) throw new Error(await getFunctionErrorMessage(error, 'Could not reset your password. Please try again.'));
   await clearPendingPasswordReset();
@@ -199,4 +245,21 @@ export async function getAuthUser() {
   const { data, error } = await supabase.auth.getUser();
   if (error) throw error;
   return data.user;
+}
+
+/** Permanently deletes only the server-verified current account after fresh reauthentication. */
+export async function deleteAccount(password: string): Promise<{ localCleanupComplete: boolean }> {
+  const user = await getAuthUser();
+  if (!user) throw new Error('Please sign in again.');
+  const { data, error } = await supabase.functions.invoke('delete-account', { body: { password } });
+  if (error) throw new Error(await getFunctionErrorMessage(error, 'Could not delete your account. Please try again.'));
+  if (data?.deleted !== true) throw new Error('Account deletion was not confirmed. Please try again.');
+  useDraftStore.getState().bindToUser(null);
+  await queryClient.cancelQueries();
+  queryClient.clear();
+  const cleanup = await Promise.allSettled([
+    clearDeletedAccountStorage(user.id),
+    supabase.auth.signOut({ scope: 'local' }).then(({ error: signOutError }) => { if (signOutError) throw signOutError; }),
+  ]);
+  return { localCleanupComplete: cleanup.every(r => r.status === 'fulfilled') };
 }

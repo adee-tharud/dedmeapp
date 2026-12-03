@@ -1,0 +1,8 @@
+{
+  "platform": "Android",
+  "returned_to_app_after_background": true,
+  "app_ui_nodes_rendered": 45,
+  "cold_launch_total_time_ms": 1181,
+  "unchanged_screen_assertion": "inconclusive: current screen is outside the predefined logged-out heading list",
+  "form_values": "not read or changed"
+}

@@ -151,6 +151,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   label: {
+    textAlign: 'center',
     fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
   },

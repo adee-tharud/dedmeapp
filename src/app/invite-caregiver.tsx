@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { BackButton } from '@/components/common';
 import { CaregiverForm, type CaregiverDetails } from '@/components/contacts/CaregiverForm';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useCaregivers, useSaveCaregiver } from '@/features/contacts';
@@ -35,15 +35,11 @@ export default function InviteCaregiverScreen() {
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <TouchableOpacity
-            style={styles.back}
+          <BackButton
+            label="Your circle"
             onPress={() => router.replace('/(tabs)/contacts')}
-            accessibilityRole="button"
             accessibilityLabel="Back to circle"
-          >
-            <Ionicons name="arrow-back" size={22} color={colors.brand[900]} />
-            <Text style={styles.backText}>Your circle</Text>
-          </TouchableOpacity>
+          />
 
           <Text style={styles.title}>Invite a caregiver</Text>
           <Text style={styles.subtitle}>Add someone you trust to your circle.</Text>
@@ -97,8 +93,6 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.white },
   flex: { flex: 1 },
   content: { flexGrow: 1, paddingHorizontal: spacing[6], paddingTop: spacing[4], paddingBottom: spacing[8], gap: spacing[4] },
-  back: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
-  backText: { fontSize: fontSizes.sm, fontWeight: fontWeights.bold, color: colors.brand[900] },
   title: { fontSize: 30, fontWeight: fontWeights.extrabold, color: colors.brand[900] },
   subtitle: { fontSize: fontSizes.md, color: colors.grey[500], lineHeight: 22 },
   allowance: { fontSize: fontSizes.sm, color: colors.brand[900] },

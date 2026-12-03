@@ -1,0 +1,15 @@
+{
+  "name": "peartap-promo",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio src/index.jsx --no-open",
+    "render": "remotion render src/index.jsx PearTapPromo ../PearTap-promo.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p --audio-bitrate=192k"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.544",
+    "@remotion/media": "4.0.544",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "remotion": "4.0.544"
+  }
+}

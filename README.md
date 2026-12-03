@@ -92,7 +92,7 @@ Each monitored account can add up to **2 caregivers** and store up to **2 secret
 ## 🚀 Getting Started (Development)
 
 ### Prerequisites
-- Node.js (v18+)
+- Node.js 22.13+ (22.x), 24.3+ (24.x), or 26+
 - npm or bun
 - Expo Go or Expo Development Build on iOS / Android
 

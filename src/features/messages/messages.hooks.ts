@@ -48,7 +48,7 @@ export function useMessageCount(userId: string) {
  */
 export function useMessage(id: string, userId: string) {
   return useQuery({
-    queryKey: messageKeys.detail(id),
+    queryKey: messageKeys.detail(id, userId),
     queryFn: () => fetchMessage(id, userId),
     enabled: !!id && !!userId,
     staleTime: 60 * 1000,
@@ -81,7 +81,7 @@ export function useUpdateMessage(userId: string) {
       updateMessage(id, userId, updates),
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: messageKeys.byUser(userId) });
-      qc.invalidateQueries({ queryKey: messageKeys.detail(data.id) });
+      qc.invalidateQueries({ queryKey: messageKeys.detail(data.id, userId) });
     },
   });
 }
@@ -103,7 +103,7 @@ export function useActivateMessage(userId: string) {
     mutationFn: (id: string) => activateMessage(id, userId),
     onSuccess: (_data, id) => {
       qc.invalidateQueries({ queryKey: messageKeys.byUser(userId) });
-      qc.invalidateQueries({ queryKey: messageKeys.detail(id) });
+      qc.invalidateQueries({ queryKey: messageKeys.detail(id, userId) });
     },
   });
 }
