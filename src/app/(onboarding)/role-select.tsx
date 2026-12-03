@@ -4,21 +4,20 @@
  *   A) Someone who needs safety monitoring (the existing flow), or
  *   B) A caregiver joining via an invite code (new flow).
  *
- * No functional code here — navigation only.
- * Functional wiring (saving role intent) comes in the next phase.
+ * A name edited during signup is saved here using the verified session.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
-import { useAuth } from '@/features/auth';
+import { finishPendingSignup, useAuth } from '@/features/auth';
 
 // ── Pear Mark icon ────────────────────────────────────────────────────────────
 function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
@@ -84,24 +83,39 @@ type RoleKey = 'member' | 'caregiver';
 
 // ── Screen ────────────────────────────────────────────────────────────────────
 export default function RoleSelectScreen() {
-  const params = useLocalSearchParams<{ userId?: string }>();
   const { user } = useAuth();
-  const userId = user?.id ?? params.userId;
   const [selected, setSelected] = useState<RoleKey | null>(null);
+  const [nameSave, setNameSave] = useState<{ userId: string; saved: boolean }>();
+  const [nameSaveAttempt, setNameSaveAttempt] = useState(0);
+  const verifiedId = user?.id;
+  const verifiedEmail = user?.email;
+  const canContinue = !!verifiedId && (!verifiedEmail || (nameSave?.userId === verifiedId && nameSave.saved));
+  const nameSaveFailed = !!verifiedId && nameSave?.userId === verifiedId && !nameSave.saved;
+
+  useEffect(() => {
+    if (!verifiedId || !verifiedEmail) return;
+    let active = true;
+    void finishPendingSignup(verifiedId, verifiedEmail).then(() => {
+      if (active) setNameSave({ userId: verifiedId, saved: true });
+    }).catch(() => {
+      if (active) setNameSave({ userId: verifiedId, saved: false });
+    });
+    return () => { active = false; };
+  }, [verifiedId, verifiedEmail, nameSaveAttempt]);
 
   const handleContinue = () => {
-    if (!selected) return;
+    if (!selected || !canContinue) return;
     if (selected === 'member') {
       // Explain the trusted-circle alert immediately before caregiver setup.
       router.push({
         pathname: '/(onboarding)/trusted-circle',
-        params: { userId },
+        params: { userId: verifiedId },
       });
     } else {
       // New caregiver invite-code flow
       router.push({
         pathname: '/(onboarding)/caregiver-join',
-        params: { userId },
+        params: { userId: verifiedId },
       });
     }
   };
@@ -171,15 +185,24 @@ export default function RoleSelectScreen() {
         <View style={styles.spacer} />
 
         {/* ── Continue button ──────────────────────────────────────────── */}
+        {nameSaveFailed && (
+          <Text style={styles.nameSaveError} accessibilityRole="alert">
+            Your email is verified. We couldn’t save your updated name.
+          </Text>
+        )}
         <TouchableOpacity
-          style={[styles.btn, !selected && styles.btnDisabled]}
-          onPress={handleContinue}
-          disabled={!selected}
+          style={[styles.btn, !nameSaveFailed && (!selected || !canContinue) && styles.btnDisabled]}
+          onPress={nameSaveFailed ? () => {
+            setNameSave(undefined);
+            setNameSaveAttempt(attempt => attempt + 1);
+          } : handleContinue}
+          disabled={!nameSaveFailed && (!selected || !canContinue)}
           activeOpacity={0.88}
           accessibilityRole="button"
-          accessibilityLabel="Continue"
         >
-          <Text style={styles.btnText}>Continue</Text>
+          <Text style={styles.btnText}>
+            {nameSaveFailed ? 'Retry saving name' : canContinue ? 'Continue' : 'Finishing signup…'}
+          </Text>
         </TouchableOpacity>
 
         {/* ── Footer note ──────────────────────────────────────────────── */}
@@ -192,6 +215,12 @@ export default function RoleSelectScreen() {
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
+  nameSaveError: {
+    color: colors.danger,
+    fontSize: fontSizes.sm,
+    marginBottom: spacing[3],
+    textAlign: 'center',
+  },
   safe: {
     flex: 1,
     backgroundColor: colors.white,

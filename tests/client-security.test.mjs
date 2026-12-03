@@ -56,6 +56,150 @@ test('reset context is email/attempt bound, rejects old formats, clears all secr
  await session.clearDeletedAccountStorage('user');assert.equal(values.size,0);
 });
 
+test('signup resend cooldown uses the original send time and expires at the configured boundary', async () => {
+ const { resendSecondsLeft, signupCodeHasExpired, SIGNUP_CODE_TTL_MS } = await moduleAt('src/features/auth/signup-verification.ts');
+ const config = await readFile(new URL('../supabase/config.toml', import.meta.url), 'utf8');
+ assert.equal(Number(config.match(/^otp_expiry = (\d+)$/m)[1]) * 1000, SIGNUP_CODE_TTL_MS);
+ const sentAt = 10_000;
+ assert.equal(resendSecondsLeft(sentAt, sentAt + 48_000), 12);
+ assert.equal(resendSecondsLeft(sentAt, sentAt + 59_999), 1);
+ assert.equal(resendSecondsLeft(sentAt, sentAt + 60_000), 0);
+ assert.equal(resendSecondsLeft(null, sentAt), 0);
+ assert.equal(signupCodeHasExpired(sentAt, sentAt + SIGNUP_CODE_TTL_MS - 1), false);
+ assert.equal(signupCodeHasExpired(sentAt, sentAt + SIGNUP_CODE_TTL_MS), true);
+});
+
+test('signup screen resumes a matching email and carries the edited name without creating another account', async () => {
+ const state = [], effects = [];
+ let cursor = 0, route, saved;
+ const original = { email: 'pending@example.test', userId: 'pending-user', requestedAt: Date.now() - 120_000 };
+ const values = new Proxy({}, { get: () => 1 });
+ const react = {
+  createElement: (_, props, ...children) => ({ props: { ...props, children } }),
+  useState(initial) {
+   const slot = cursor++;
+   if (!(slot in state)) state[slot] = initial;
+   return [state[slot], value => { state[slot] = value; }];
+  },
+  useRef(value) {
+   const slot = cursor++;
+   return state[slot] ?? (state[slot] = { current: value });
+  },
+  useCallback: fn => fn,
+  useEffect: fn => effects.push(fn),
+ };
+ const schema = await moduleAt('src/features/auth/auth.schema.ts');
+ const { default: Signup } = await moduleAt('src/app/(auth)/index.tsx', {
+  react,
+  'react-native': { StyleSheet: { create: value => value }, Platform: { OS: 'ios' } },
+  'expo-router': { router: { push: value => { route = value; } }, useFocusEffect() {} },
+  'react-native-safe-area-context': {}, 'react-native-svg': {}, '../../components/ui/Input': {},
+  '../../theme/tokens': { colors: { brand: values, grey: values }, fontSizes: values, fontWeights: values, radii: values, spacing: values },
+  '@/features/auth': {
+   ...schema, useAuth: () => ({}), getPendingSignup: async email => email === original.email ? original : null,
+   savePendingSignup: async value => { saved = value; },
+   signUp: async () => { assert.fail('A resumed signup must preserve the original account and code'); },
+  },
+ });
+ const render = () => { cursor = 0; return Signup(); };
+ function find(element, property, value) {
+  if (!element?.props) return undefined;
+  if (element.props[property] === value) return element.props;
+  for (const child of element.props.children.flat()) {
+   const match = find(child, property, value);
+   if (match) return match;
+  }
+ }
+ find(render(), 'label', 'Email').onChangeText('  PENDING@example.test ');
+ render();
+ effects.at(-1)();
+ await Promise.resolve();
+ const resume = render();
+ assert.equal(find(resume, 'label', 'Password'), undefined);
+ find(resume, 'label', 'Name (optional)').onChangeText('  Updated Name  ');
+ await find(render(), 'accessibilityLabel', 'Continue verification').onPress();
+ assert.equal(saved.editedName, 'Updated Name');
+ assert.equal(saved.requestedAt, original.requestedAt);
+ assert.equal(route.pathname, '/(auth)/verify-otp');
+ assert.equal(route.params.userId, original.userId);
+ assert.equal(route.params.resumed, '1');
+});
+
+test('resumed signup keeps the latest name through resend, verification and a failed profile write', async () => {
+ const values = new Map();
+ const storage = {
+  setItemAsync: async (key, value) => { values.set(key, value); },
+  getItemAsync: async key => values.get(key) ?? null,
+  deleteItemAsync: async key => { values.delete(key); },
+ };
+ const session = await moduleAt('src/features/auth/session.service.ts', { 'expo-secure-store': storage });
+ const email = 'pending@example.test';
+ const userId = 'pending-user';
+ const requestedAt = Date.now() - 11 * 60_000;
+ values.set('deadme_pending_signup_v1', JSON.stringify({ email, userId, requestedAt }));
+ assert.equal(await session.getPendingSignup('other@example.test'), null);
+ const original = await session.getPendingSignup(email);
+ assert.equal(original.requestedAt, requestedAt);
+ await session.savePendingSignup({ ...original, editedName: 'Updated Name' });
+ assert.equal((await session.getPendingSignup(email)).requestedAt, requestedAt);
+
+ const calls = [];
+ let user = { id: userId, email, user_metadata: { name: 'Original Name' } };
+ let profileName = 'Original Name';
+ let failResend = true;
+ let failProfile = true;
+ const auth = await moduleAt('src/features/auth/auth.service.ts', {
+  '@/lib/supabase': { supabase: { auth: {
+   getUser: async () => ({ data: { user }, error: null }),
+   resend: async ({ type, email: recipient }) => {
+    calls.push(['resend', type, recipient]);
+    return { error: failResend ? new Error('Rate limited') : null };
+   },
+   verifyOtp: async () => {
+    calls.push(['verify']);
+    user = { ...user, email_confirmed_at: new Date().toISOString() };
+    return { data: { session: { user } }, error: null };
+   },
+   updateUser: async ({ data }) => {
+    calls.push(['auth-name', data.name]);
+    user = { ...user, user_metadata: data };
+    return { data: { user }, error: null };
+   },
+  } } },
+  './session.service': session,
+  './profile.service': { updateProfile: async (id, { name }) => {
+   assert.equal(id, userId);
+   calls.push(['profile-name', name]);
+   if (failProfile) throw new Error('Profile unavailable');
+   profileName = name;
+  } },
+  '@/features/notifications': {},
+  '@/features/messages/messages.draft.store': {},
+  '@/lib/queryClient': {},
+ });
+
+ await assert.rejects(auth.finishPendingSignup(userId, email), /account you verified/);
+ assert.deepEqual(calls, []);
+ await assert.rejects(auth.resendOtp(email), /Rate limited/);
+ assert.equal((await session.getPendingSignup(email)).requestedAt, requestedAt);
+ failResend = false;
+ const newSendTime = await auth.resendOtp(email);
+ assert.equal((await session.getPendingSignup(email)).requestedAt, newSendTime);
+ await auth.verifyOtp({ email, token: '123456', type: 'signup' });
+ assert.equal((await session.getPendingSignup(email)).editedName, 'Updated Name');
+ await auth.finishPendingSignup('other-user', email);
+ assert.equal(user.user_metadata.name, 'Original Name');
+ await assert.rejects(auth.finishPendingSignup(userId, email), /Profile unavailable/);
+ assert.equal((await session.getPendingSignup(email)).editedName, 'Updated Name');
+ assert.equal(user.user_metadata.name, 'Updated Name');
+ assert.equal(profileName, 'Original Name');
+ failProfile = false;
+ await auth.finishPendingSignup(userId, email);
+ assert.equal(profileName, 'Updated Name');
+ assert.equal(await session.getPendingSignup(email), null);
+ assert.deepEqual(calls.map(([operation]) => operation), ['resend', 'resend', 'verify', 'auth-name', 'profile-name', 'profile-name']);
+});
+
 test('pending-deletion sessions route to their retry screen and cannot enter onboarding or message links',async()=>{
  const {getAuthRedirect}=await import('../src/features/auth/navigation.utils.ts');
  for(const segment of ['message','(tabs)','(onboarding)','(auth)']) assert.equal(getAuthRedirect({authenticated:true,isLoading:false,onboardingStatus:'pending_deletion',userRole:'user',hasRegistered:true,segment}),'/account-deletion');

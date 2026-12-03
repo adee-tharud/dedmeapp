@@ -81,13 +81,13 @@ const LAST_USER_ROLE_KEY = 'deadme_last_user_role';
 const PENDING_SIGNUP_KEY = 'deadme_pending_signup_v1';
 const PENDING_PASSWORD_RESET_KEY = 'deadme_pending_password_reset_v2';
 const PASSWORD_RESET_CHALLENGE_KEY = 'deadme_password_reset_challenge_v2';
-const EMAIL_OTP_TTL_MS = 60 * 60 * 1000;
 const PASSWORD_RESET_GRANT_TTL_MS = 10 * 60 * 1000;
 
-interface PendingSignup {
+export interface PendingSignup {
   email: string;
   userId: string;
   requestedAt: number;
+  editedName?: string;
 }
 
 interface PendingPasswordReset {
@@ -101,59 +101,43 @@ interface PendingPasswordReset {
  * Records only the non-secret context needed to resume an interrupted signup.
  * Passwords and OTPs are never persisted on the device.
  */
-export async function savePendingSignup(email: string, userId: string): Promise<void> {
-  try {
-    const pendingSignup: PendingSignup = {
-      email: email.trim().toLowerCase(),
-      userId,
-      requestedAt: Date.now(),
-    };
-    await SecureStore.setItemAsync(PENDING_SIGNUP_KEY, JSON.stringify(pendingSignup));
-  } catch (error) {
-    console.error('[SessionService] Failed to save pending signup:', error);
-  }
+export async function savePendingSignup(pending: PendingSignup): Promise<void> {
+  await SecureStore.setItemAsync(PENDING_SIGNUP_KEY, JSON.stringify({
+    ...pending, email: pending.email.trim().toLowerCase(),
+  }));
 }
 
 /**
- * Returns a valid pending signup for this email, if one exists. Invalid and
- * expired records are removed so they cannot affect a later registration.
+ * A pending account can still request a new code after its last code expires.
  */
 export async function getPendingSignup(email: string): Promise<PendingSignup | null> {
+  const raw = await SecureStore.getItemAsync(PENDING_SIGNUP_KEY);
+  if (!raw) return null;
   try {
-    const raw = await SecureStore.getItemAsync(PENDING_SIGNUP_KEY);
-    if (!raw) return null;
-
     const parsed = JSON.parse(raw) as Partial<PendingSignup>;
-    const normalizedEmail = email.trim().toLowerCase();
-    const age = typeof parsed.requestedAt === 'number' ? Date.now() - parsed.requestedAt : NaN;
     if (
-      parsed.email === normalizedEmail &&
-      typeof parsed.userId === 'string' &&
+      parsed.email === email.trim().toLowerCase() &&
+      typeof parsed.userId === 'string' && parsed.userId.length > 0 &&
       typeof parsed.requestedAt === 'number' &&
-      age >= 0 &&
-      age < EMAIL_OTP_TTL_MS
+      Number.isFinite(parsed.requestedAt) && parsed.requestedAt > 0
     ) {
       return {
         email: parsed.email,
         userId: parsed.userId,
         requestedAt: parsed.requestedAt,
+        editedName: typeof parsed.editedName === 'string' ? parsed.editedName : undefined,
       };
     }
 
-    await SecureStore.deleteItemAsync(PENDING_SIGNUP_KEY);
-    return null;
-  } catch (error) {
-    console.error('[SessionService] Failed to read pending signup:', error);
-    return null;
-  }
+  } catch { /* Invalid local context cannot resume a signup. */ }
+  return null;
 }
 
 /** Removes the saved signup context after successful verification. */
-export async function clearPendingSignup(): Promise<void> {
-  try {
+export async function clearPendingSignup(pending: PendingSignup): Promise<void> {
+  const current = await getPendingSignup(pending.email);
+  if (current?.userId === pending.userId && current.requestedAt === pending.requestedAt && current.editedName === pending.editedName) {
     await SecureStore.deleteItemAsync(PENDING_SIGNUP_KEY);
-  } catch (error) {
-    console.error('[SessionService] Failed to clear pending signup:', error);
   }
 }
 

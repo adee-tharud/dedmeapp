@@ -5,7 +5,7 @@
  * already registered) instead of always navigating forward on submit.
  * Security Guide §7: validate email properly with Zod, not .length > 0.
  */
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   View,
@@ -21,7 +21,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Input } from '../../components/ui/Input';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
-import { getPendingSignup, signUpSchema, signUp, useAuth } from '@/features/auth';
+import { getPendingSignup, savePendingSignup, signUpSchema, signUp, useAuth } from '@/features/auth';
 
 // ── Pear Mark icon ────────────────────────────────────────────────────────────
 function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
@@ -42,7 +42,21 @@ export default function SignUpScreen() {
   const [password, setPassword] = useState('');
   const [error, setError]       = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState<string>();
   const submission = useRef<'idle' | 'creating' | 'openingOtp'>('idle');
+  const normalizedEmail = email.trim().toLowerCase();
+  const isResuming = pendingEmail === normalizedEmail;
+
+  useEffect(() => {
+    if (!signUpSchema.shape.email.safeParse(normalizedEmail).success) return;
+    let active = true;
+    void getPendingSignup(normalizedEmail).then(pending => {
+      if (active) setPendingEmail(pending?.email);
+    }).catch(() => {
+      if (active) setPendingEmail(undefined);
+    });
+    return () => { active = false; };
+  }, [normalizedEmail]);
 
   useFocusEffect(useCallback(() => {
     // Returning from verification should restore the button for another try.
@@ -54,33 +68,35 @@ export default function SignUpScreen() {
 
   /** Derive the disabled state from Zod so the button rule matches the submit rule. */
   const parseResult = signUpSchema.safeParse({ name, email, password });
-  const isFormValid = parseResult.success;
+  const nameResult = name.trim() ? signUpSchema.shape.name.safeParse(name) : undefined;
+  const isFormValid = isResuming ? (nameResult?.success ?? true) : parseResult.success;
 
   const handleCreate = async () => {
     if (submission.current !== 'idle') return;
     setError('');
 
-    // Client-side Zod validation (UX convenience — server also validates)
-    const result = signUpSchema.safeParse({ name, email, password });
-    if (!result.success) {
-      setError(result.error.issues[0].message);
-      return;
-    }
-
     submission.current = 'creating';
     setIsLoading(true);
     try {
-      // If this device already has a valid unconfirmed registration for the
-      // same address, resume it instead of issuing another signup request.
-      // That keeps the original OTP usable after an interrupted flow.
-      const pendingSignup = await getPendingSignup(result.data.email);
-      const userId = pendingSignup?.userId ?? (await signUp(result.data)).user?.id;
+      const pending = await getPendingSignup(normalizedEmail);
+      let userId: string | undefined;
+      if (pending) {
+        if (nameResult?.success === false) throw new Error(nameResult.error.issues[0].message);
+        if (nameResult?.success && nameResult.data !== pending.editedName) {
+          await savePendingSignup({ ...pending, editedName: nameResult.data });
+        }
+        userId = pending.userId;
+      } else {
+        const result = signUpSchema.safeParse({ name, email, password });
+        if (!result.success) throw new Error(result.error.issues[0].message);
+        userId = (await signUp(result.data)).user?.id;
+      }
       if (!userId) throw new Error('Account could not be created. Please try again.');
 
       submission.current = 'openingOtp';
       router.push({
         pathname: '/(auth)/verify-otp',
-        params: { email: result.data.email, context: 'signup', userId },
+        params: { email: normalizedEmail, context: 'signup', userId, ...(pending && { resumed: '1' }) },
       });
     } catch (err: unknown) {
       submission.current = 'idle';
@@ -122,14 +138,16 @@ export default function SignUpScreen() {
 
           {/* ── Heading ──────────────────────────────────────────────────── */}
           <View style={styles.headingBlock}>
-            <Text style={styles.headline}>Create an account</Text>
-            <Text style={styles.subtitle}>A few details to get you started.</Text>
+            <Text style={styles.headline}>{isResuming ? 'Continue verification' : 'Create an account'}</Text>
+            <Text style={styles.subtitle}>
+              {isResuming ? 'Your signup is waiting for email verification. You can update your name here.' : 'A few details to get you started.'}
+            </Text>
           </View>
 
           {/* ── Form ─────────────────────────────────────────────────────── */}
           <View style={styles.form}>
             <Input
-              label="Username"
+              label={isResuming ? 'Name (optional)' : 'Username'}
               placeholder="alexmorgan"
               autoCapitalize="none"
               autoCorrect={false}
@@ -147,14 +165,14 @@ export default function SignUpScreen() {
               onChangeText={(v) => { setEmail(v); setError(''); }}
               textContentType="emailAddress"
             />
-            <Input
+            {!isResuming && <Input
               label="Password"
               placeholder="••••••••••••"
               secureTextEntry
               value={password}
               onChangeText={(v) => { setPassword(v); setError(''); }}
               textContentType="newPassword"
-            />
+            />}
           </View>
 
           {/* ── Email verification hint ───────────────────────────────────── */}
@@ -182,12 +200,14 @@ export default function SignUpScreen() {
             onPress={handleCreate}
             disabled={!isFormValid || isLoading}
             accessibilityRole="button"
-            accessibilityLabel="Create account"
+            accessibilityLabel={isResuming ? 'Continue verification' : 'Create account'}
             accessibilityState={{ busy: isLoading, disabled: !isFormValid || isLoading }}
           >
             {isLoading && <ActivityIndicator size="small" color={colors.white} />}
             <Text style={styles.btnText}>
-              {isLoading ? 'Creating account…' : 'Create account'}
+              {isResuming
+                ? (isLoading ? 'Opening verification…' : 'Continue verification')
+                : (isLoading ? 'Creating account…' : 'Create account')}
             </Text>
           </TouchableOpacity>
 

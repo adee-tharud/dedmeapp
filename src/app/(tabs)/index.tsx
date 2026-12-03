@@ -26,7 +26,6 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { useProfile } from '@/features/auth';
 import { useLatestCheckIn, useRecordCheckIn, isCheckInDue, isCheckedInToday } from '@/features/checkin';
 import { useMessageReadiness } from '@/features/messages/message-readiness';
-import { MessageReadinessNotice } from '@/components/messages/MessageReadinessNotice';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const OUTER_RING_SIZE = Math.min(SCREEN_WIDTH * 0.68, 252);
@@ -146,8 +145,6 @@ export default function HomeScreen() {
           <Text style={styles.heroTitle}>A little moment{'\n'}for yourself.</Text>
           <Text style={styles.heroSubtitle}>{userGreeting}</Text>
         </View>
-
-        <MessageReadinessNotice readiness={readiness.data} mode="caregiver" />
 
         {/* ── Central Circular Button Widget ──────────────────────────────── */}
         <View style={styles.widgetWrapper}>
