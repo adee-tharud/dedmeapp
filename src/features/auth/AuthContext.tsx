@@ -43,6 +43,8 @@ interface AuthState {
   refreshUserRole: () => Promise<'caregiver' | 'user' | null>;
   hasRegistered: boolean;
   userRole: 'caregiver' | 'user' | null;
+  pendingCaregiverInvite: string | null;
+  setPendingCaregiverInvite: (code: string | null) => void;
 }
 
 const AuthContext = createContext<AuthState>({
@@ -54,6 +56,8 @@ const AuthContext = createContext<AuthState>({
   refreshUserRole: async () => null,
   hasRegistered: false,
   userRole: null,
+  pendingCaregiverInvite: null,
+  setPendingCaregiverInvite: () => {},
 });
 
 async function resolveUserRole(userId: string): Promise<'caregiver' | 'user' | null> {
@@ -86,6 +90,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
   const [hasRegistered, setHasRegisteredState] = useState(false);
   const [userRole, setUserRole] = useState<'caregiver' | 'user' | null>(null);
+  // Keep the code through an intentional account switch within this app session.
+  const [pendingCaregiverInvite, setPendingCaregiverInvite] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -221,6 +227,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         refreshUserRole,
         hasRegistered,
         userRole,
+        pendingCaregiverInvite,
+        setPendingCaregiverInvite,
       }}
     >
       {children}

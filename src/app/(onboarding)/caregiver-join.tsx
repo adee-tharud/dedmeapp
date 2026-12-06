@@ -4,8 +4,10 @@
  * The caregiver enters the invite code (UUID) sent to their email.
  * On submit, calls acceptCaregiverInvite to link their account to the row.
  */
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
+  Alert,
+  BackHandler,
   View,
   Text,
   TouchableOpacity,
@@ -14,7 +16,7 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Input } from '@/components/ui/Input';
@@ -22,49 +24,93 @@ import { Button } from '@/components/ui/Button';
 import { BackButton } from '@/components/common';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 import { useAcceptCaregiverInvite } from '@/features/contacts';
+import { CaregiverInviteEmailMismatchError } from '@/features/contacts/caregivers.service';
 import { useAuth } from '@/features/auth/AuthContext';
+import { AccountDeletionForm } from '@/features/auth/AccountDeletionForm';
+import { signOut } from '@/features/auth/auth.service';
 
 // ── Screen ────────────────────────────────────────────────────────────────────
 export default function CaregiverJoinScreen() {
-  const params = useLocalSearchParams<{ userId?: string }>();
-  const { user, refreshOnboardingStatus, refreshUserRole } = useAuth();
-  // Session is active after OTP verification; fall back to route param if needed.
-  const userId = user?.id ?? params.userId ?? '';
+  const { user } = useAuth();
+  return <CaregiverInviteForm key={user?.id} />;
+}
 
-  const [token, setToken] = useState('');
-  const [error, setError] = useState('');
+function CaregiverInviteForm() {
+  const {
+    user, userRole, onboardingStatus, refreshOnboardingStatus, refreshUserRole,
+    pendingCaregiverInvite, setPendingCaregiverInvite,
+  } = useAuth();
+  const userId = user?.id ?? '';
+  const [enteredToken, setEnteredToken] = useState<string>();
+  const [error, setError] = useState<Error | null>(null);
+  const [switchError, setSwitchError] = useState('');
+  const [isLinking, setIsLinking] = useState(false);
+  const [isSwitching, setIsSwitching] = useState(false);
+  const [showDeleteForm, setShowDeleteForm] = useState(false);
 
+  const token = enteredToken ?? pendingCaregiverInvite ?? '';
   const trimmedToken = token.trim();
   const canSubmit = trimmedToken.length === 36; // UUID length
+  const emailMismatch = error instanceof CaregiverInviteEmailMismatchError;
+  const isBusy = isLinking || isSwitching;
+  const home = userRole === 'caregiver' ? '/(tabs)/caregiver-home' : '/(tabs)';
+  const { mutateAsync: acceptInvite } = useAcceptCaregiverInvite(userId);
 
-  const { mutate: acceptInvite, isPending } = useAcceptCaregiverInvite(userId);
+  const handleBack = useCallback(() => {
+    if (isBusy || showDeleteForm) return;
+    if (pendingCaregiverInvite || !router.canGoBack()) {
+      setPendingCaregiverInvite(null);
+      router.replace(onboardingStatus === 'complete' ? home : '/(onboarding)/role-select');
+      return;
+    }
+    router.back();
+  }, [home, isBusy, onboardingStatus, pendingCaregiverInvite, setPendingCaregiverInvite, showDeleteForm]);
 
-  // ── Submit ────────────────────────────────────────────────────────────────
-  const handleLink = () => {
-    if (!canSubmit || !userId) return;
-    setError('');
-    acceptInvite(trimmedToken, {
-      onSuccess: async () => {
-        // Resolve the accepted server relationship before marking onboarding
-        // complete. This prevents the root navigator from briefly selecting
-        // the member home screen while this account becomes a caregiver.
-        const role = await refreshUserRole();
-        const status = await refreshOnboardingStatus();
-        if (status !== 'complete' || role !== 'caregiver') {
-          setError('Your invite was accepted, but account setup could not be verified. Please reopen the app.');
-          return;
-        }
-        // Replace so pressing back doesn't return to this screen.
-        router.replace('/(tabs)/caregiver-home');
-      },
-      onError: (err: unknown) => {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Could not link account. Please check your code and try again.',
-        );
-      },
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android' || (!pendingCaregiverInvite && !isBusy && !showDeleteForm)) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleBack();
+      return true;
     });
+    return () => back.remove();
+  }, [handleBack, isBusy, pendingCaregiverInvite, showDeleteForm]));
+
+  const handleLink = async () => {
+    if (!canSubmit || !userId || isBusy) return;
+    setError(null);
+    setSwitchError('');
+    setIsLinking(true);
+    try {
+      await acceptInvite(trimmedToken);
+      const role = await refreshUserRole();
+      const status = await refreshOnboardingStatus();
+      if (status !== 'complete' || !role) {
+        setError(new Error('Your invite was accepted, but account setup could not be verified. Please reopen the app.'));
+        return;
+      }
+      setPendingCaregiverInvite(null);
+      router.replace(role === 'caregiver' ? '/(tabs)/caregiver-home' : '/(tabs)');
+      if (role === 'user') Alert.alert('Invite accepted', 'Your account was linked to the invitation.');
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error('Could not link account. Please check your code and try again.'));
+    } finally {
+      setIsLinking(false);
+    }
+  };
+
+  const handleSwitch = async () => {
+    if (isBusy) return;
+    setSwitchError('');
+    setIsSwitching(true);
+    try {
+      await signOut('local');
+      setPendingCaregiverInvite(trimmedToken);
+      router.replace('/(auth)/sign-in');
+    } catch {
+      setSwitchError('Could not sign out. Please try again.');
+    } finally {
+      setIsSwitching(false);
+    }
   };
 
   return (
@@ -75,7 +121,7 @@ export default function CaregiverJoinScreen() {
       >
         {/* ── Header ────────────────────────────────────────────────────────── */}
         <View style={styles.header}>
-          <BackButton onPress={() => router.back()} />
+          {showDeleteForm ? <View style={{ width: 72 }} /> : <BackButton onPress={handleBack} />}
           <Text style={styles.headerTitle}>Join as Caregiver</Text>
           <View style={{ width: 72 }} />
         </View>
@@ -85,87 +131,120 @@ export default function CaregiverJoinScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* ── Icon ──────────────────────────────────────────────────────────── */}
-          <View style={styles.iconWrap}>
-            <Ionicons name="mail-open-outline" size={32} color={colors.caregiver[700]} />
-          </View>
+          {showDeleteForm && user?.email ? (
+            <View style={styles.recoveryActions}>
+              <Text style={styles.title}>Delete unfinished account</Text>
+              <AccountDeletionForm
+                onCancel={() => setShowDeleteForm(false)}
+                unfinishedAccount={{
+                  id: user.id,
+                  email: user.email,
+                  onDeleted: () => setPendingCaregiverInvite(trimmedToken),
+                }}
+              />
+            </View>
+          ) : (
+            <>
+              {/* ── Icon ──────────────────────────────────────────────────────────── */}
+              <View style={styles.iconWrap}>
+                <Ionicons name="mail-open-outline" size={32} color={colors.caregiver[700]} />
+              </View>
 
-          {/* ── Title ─────────────────────────────────────────────────────────── */}
-          <Text style={styles.title}>Enter your invite code</Text>
-          <Text style={styles.subtitle}>
-            The person who invited you sent a unique code to your email address.
-            Long-press the field to paste it, or type it below.
-          </Text>
-
-          {/* ── Input ─────────────────────────────────────────────────────────── */}
-          <View style={styles.inputGroup}>
-            <Input
-              label="Invite code"
-              placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-              value={token}
-              onChangeText={setToken}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <View style={styles.pasteHint}>
-              <Ionicons name="information-circle-outline" size={13} color={colors.grey[400]} />
-              <Text style={styles.pasteHintText}>
-                Long-press the field above to paste your code from clipboard.
+              {/* ── Title ─────────────────────────────────────────────────────────── */}
+              <Text style={styles.title}>Enter your invite code</Text>
+              <Text style={styles.subtitle}>
+                The person who invited you sent a unique code to your email address.
+                Long-press the field to paste it, or type it below.
               </Text>
-            </View>
-          </View>
 
-          {/* ── Validation hint ───────────────────────────────────────────────── */}
-          {trimmedToken.length > 0 && !canSubmit && (
-            <View style={styles.hintBanner}>
-              <Ionicons name="information-circle-outline" size={16} color={colors.surface.warningDark} />
-              <Text style={styles.hintText}>
-                The code should be 36 characters. Check your email and try again.
-              </Text>
-            </View>
+              {/* ── Input ─────────────────────────────────────────────────────────── */}
+              <View style={styles.inputGroup}>
+                <Input
+                  label="Invite code"
+                  placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                  value={token}
+                  onChangeText={value => {
+                    setEnteredToken(value);
+                    setError(null);
+                    setSwitchError('');
+                  }}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!isBusy}
+                />
+                <View style={styles.pasteHint}>
+                  <Ionicons name="information-circle-outline" size={13} color={colors.grey[400]} />
+                  <Text style={styles.pasteHintText}>
+                    Long-press the field above to paste your code from clipboard.
+                  </Text>
+                </View>
+              </View>
+
+              {/* ── Validation hint ───────────────────────────────────────────────── */}
+              {trimmedToken.length > 0 && !canSubmit && (
+                <View style={styles.hintBanner}>
+                  <Ionicons name="information-circle-outline" size={16} color={colors.surface.warningDark} />
+                  <Text style={styles.hintText}>
+                    The code should be 36 characters. Check your email and try again.
+                  </Text>
+                </View>
+              )}
+
+              {/* ── Error banner ──────────────────────────────────────────────────── */}
+              {error && (
+                <View style={styles.errorBanner}>
+                  <Ionicons name="alert-circle-outline" size={16} color={colors.surface.dangerText} />
+                  <Text style={styles.errorText} accessibilityRole="alert">{error.message}</Text>
+                </View>
+              )}
+
+              {emailMismatch && (
+                <View style={styles.recoveryActions}>
+                  {user?.email && <Text style={styles.signedInEmail}>Signed in as {user.email}</Text>}
+                  <Button label="Use a different email" onPress={() => void handleSwitch()} loading={isSwitching} disabled={isBusy} />
+                  {switchError !== '' && <Text style={styles.actionError} accessibilityRole="alert">{switchError}</Text>}
+                  {onboardingStatus === 'incomplete' && user?.email && (
+                    <Button label="Delete this unfinished account" onPress={() => setShowDeleteForm(true)} variant="danger" disabled={isBusy} />
+                  )}
+                </View>
+              )}
+
+              {/* ── Link button ───────────────────────────────────────────────────── */}
+              <Button
+                label={isLinking ? 'Linking…' : 'Link My Account'}
+                onPress={() => void handleLink()}
+                disabled={!canSubmit || isBusy || !userId || emailMismatch}
+                loading={isLinking}
+              />
+
+              {/* ── Separator ─────────────────────────────────────────────────────── */}
+              <View style={styles.separatorRow}>
+                <View style={styles.separatorLine} />
+                <Text style={styles.separatorLabel}>or</Text>
+                <View style={styles.separatorLine} />
+              </View>
+
+              {/* ── No code link ──────────────────────────────────────────────────── */}
+              <TouchableOpacity
+                style={styles.noCodeBtn}
+                onPress={handleBack}
+                disabled={isBusy}
+                accessibilityRole="button"
+                accessibilityLabel="I don't have a code"
+              >
+                <Text style={styles.noCodeText}>I don&apos;t have a code</Text>
+              </TouchableOpacity>
+
+              {/* ── Info banner ───────────────────────────────────────────────────── */}
+              <View style={styles.infoBanner}>
+                <Ionicons name="shield-outline" size={16} color={colors.brand[600]} />
+                <Text style={styles.infoText}>
+                  Your invite code is private and single-use. Once linked, the person
+                  you are watching over will be notified automatically.
+                </Text>
+              </View>
+            </>
           )}
-
-          {/* ── Error banner ──────────────────────────────────────────────────── */}
-          {error !== '' && (
-            <View style={styles.errorBanner}>
-              <Ionicons name="alert-circle-outline" size={16} color={colors.surface.dangerText} />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          )}
-
-          {/* ── Link button ───────────────────────────────────────────────────── */}
-          <Button
-            label={isPending ? 'Linking…' : 'Link My Account'}
-            onPress={handleLink}
-            disabled={!canSubmit || isPending || !userId}
-            loading={isPending}
-          />
-
-          {/* ── Separator ─────────────────────────────────────────────────────── */}
-          <View style={styles.separatorRow}>
-            <View style={styles.separatorLine} />
-            <Text style={styles.separatorLabel}>or</Text>
-            <View style={styles.separatorLine} />
-          </View>
-
-          {/* ── No code link ──────────────────────────────────────────────────── */}
-          <TouchableOpacity
-            style={styles.noCodeBtn}
-            onPress={() => router.back()}
-            accessibilityRole="button"
-            accessibilityLabel="I don't have a code"
-          >
-            <Text style={styles.noCodeText}>I don&apos;t have a code</Text>
-          </TouchableOpacity>
-
-          {/* ── Info banner ───────────────────────────────────────────────────── */}
-          <View style={styles.infoBanner}>
-            <Ionicons name="shield-outline" size={16} color={colors.brand[600]} />
-            <Text style={styles.infoText}>
-              Your invite code is private and single-use. Once linked, the person
-              you are watching over will be notified automatically.
-            </Text>
-          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -257,6 +336,9 @@ const styles = StyleSheet.create({
     flex: 1, fontSize: fontSizes.sm, color: colors.surface.dangerText,
     lineHeight: fontSizes.sm * 1.5,
   },
+  recoveryActions: { gap: spacing[3] },
+  signedInEmail: { fontSize: fontSizes.sm, color: colors.brand[900] },
+  actionError: { fontSize: fontSizes.sm, color: colors.danger },
 
   // Separator
   separatorRow: {

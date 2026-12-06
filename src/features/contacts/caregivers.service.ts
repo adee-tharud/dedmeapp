@@ -17,6 +17,15 @@ import { getAccountLimitError } from '@/features/limits/account-limits';
 type CaregiverInsert = Database['public']['Tables']['caregivers']['Insert'];
 type CaregiverRow    = Database['public']['Tables']['caregivers']['Row'];
 
+const INVITE_EMAIL_MISMATCH = 'Sign in with the verified email address this invitation was sent to.';
+
+export class CaregiverInviteEmailMismatchError extends Error {
+  constructor() {
+    super(INVITE_EMAIL_MISMATCH);
+    this.name = 'CaregiverInviteEmailMismatchError';
+  }
+}
+
 // ── Shared types ──────────────────────────────────────────────────────────────
 
 export interface SaveCaregiverInput {
@@ -205,6 +214,7 @@ export async function acceptCaregiverInvite(
   );
 
   if (error) {
+    if (error.message === INVITE_EMAIL_MISMATCH) throw new CaregiverInviteEmailMismatchError();
     console.error('[CaregiverService] acceptCaregiverInvite failed:', error.message);
     throw new Error(
       error.message ||

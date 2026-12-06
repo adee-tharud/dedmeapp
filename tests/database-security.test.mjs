@@ -144,6 +144,98 @@ test('acceptance is email-bound and does not disable an existing member monitori
   assert.ok((await sql('SELECT id FROM list_monitored_members(NULL,500)')).some(p=>p.id===intended.id));
 });
 
+test('only an unfinished account without saved activity can be frozen for invite cleanup', async () => {
+  const owner = await user();
+  const intended = await user();
+  const createUnfinished = async () => {
+    await db.exec('RESET ROLE');
+    const id = crypto.randomUUID();
+    await sql('INSERT INTO auth.users(id, email) VALUES ($1,$2)', [id, `${id}@example.test`]);
+    return id;
+  };
+  const mistakenId = await createUnfinished();
+  const withSavedCaregiver = await createUnfinished();
+  await invite({ id: withSavedCaregiver }, owner);
+  const invitation = await invite(owner, intended);
+  await role('authenticated', mistakenId);
+  await assert.rejects(sql('SELECT accept_caregiver_invite($1,NULL)', [invitation.invite_token]), /verified email/);
+  await assert.rejects(sql('SELECT prepare_unfinished_account_deletion($1)', [mistakenId]), /permission denied/);
+
+  await role();
+  for (const id of [owner.id, withSavedCaregiver]) {
+    assert.equal(await scalar('SELECT prepare_unfinished_account_deletion($1)', [id]), false);
+    assert.equal(await scalar('SELECT deletion_requested_at FROM profiles WHERE id=$1', [id]), null);
+  }
+  assert.equal(await scalar('SELECT prepare_unfinished_account_deletion($1)', [mistakenId]), true);
+  const frozenAt = await scalar('SELECT deletion_requested_at FROM profiles WHERE id=$1', [mistakenId]);
+  assert.ok(frozenAt instanceof Date);
+  assert.equal(await scalar('SELECT prepare_unfinished_account_deletion($1)', [mistakenId]), true);
+  assert.equal((await scalar('SELECT deletion_requested_at FROM profiles WHERE id=$1', [mistakenId])).getTime(), frozenAt.getTime());
+  await db.exec('RESET ROLE');
+  await sql('DELETE FROM auth.users WHERE id=$1', [mistakenId]);
+  await role('authenticated', intended.id);
+  await sql('SELECT accept_caregiver_invite($1,NULL)', [invitation.invite_token]);
+});
+
+test('invite cleanup reauthenticates the selected account and only uses the guarded deletion function', async () => {
+  const { createRequire } = await import('node:module');
+  const { runInNewContext } = await import('node:vm');
+  const ts = createRequire(import.meta.url)('typescript');
+  const shared = await readFile(new URL('../supabase/functions/_shared/recovery.ts', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../supabase/functions/delete-account/index.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(shared.replace(/export /g, '') + source.replace(/^import .*;$/gm, ''), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  });
+  const account = await user();
+  const calls = [];
+  let handler;
+  const admin = {
+    auth: {
+      getUser: async () => ({ data: { user: account } }),
+      admin: {
+        signOut: async () => { calls.push('revoke'); return {}; },
+        deleteUser: async id => { calls.push(id); return {}; },
+      },
+    },
+    rpc: async (name, { p_user_id: id }) => {
+      assert.equal(name, 'prepare_unfinished_account_deletion');
+      assert.equal(id, account.id);
+      calls.push('prepare');
+      await role();
+      return { data: await scalar('SELECT prepare_unfinished_account_deletion($1)', [id]) };
+    },
+  };
+  const verifier = { auth: {
+    signInWithPassword: async ({ email, password }) => {
+      assert.equal(email, account.email);
+      return password === 'matching-password'
+        ? { data: { user: account, session: { access_token: 'test-token' } } }
+        : { error: new Error('Incorrect password') };
+    },
+    signOut: async () => ({}),
+  } };
+  runInNewContext(outputText, {
+    Deno: { serve(fn) { handler = fn; }, env: { get: key => key } },
+    createClient: (_url, key) => key === 'SERVICE_ROLE_KEY' ? admin : verifier,
+    Response, TextEncoder, TextDecoder,
+  });
+  const remove = (id, password = 'matching-password') => handler(new Request('https://local.test/delete-account', {
+    method: 'DELETE', headers: { Authorization: 'Bearer test-token' },
+    body: JSON.stringify({ unfinishedAccountId: id, password }),
+  }));
+
+  assert.equal((await remove(undefined)).status, 400);
+  assert.equal((await remove(crypto.randomUUID())).status, 409);
+  assert.equal((await remove(account.id, 'wrong')).status, 403);
+  assert.deepEqual(calls, []);
+  assert.equal((await remove(account.id)).status, 409);
+  assert.deepEqual(calls, ['prepare']);
+  await role();
+  await sql('UPDATE profiles SET onboarding_completed_at=NULL, monitoring_enabled=false WHERE id=$1', [account.id]);
+  assert.equal((await remove(account.id)).status, 200);
+  assert.deepEqual(calls, ['prepare', 'prepare', 'revoke', account.id]);
+});
+
 test('event and full caregiver roster are atomic; later joins do not alter its expected count',async()=>{
   const owner=await user(), a=await user(), b=await user();
   await accept(owner,a);

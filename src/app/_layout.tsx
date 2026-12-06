@@ -26,7 +26,7 @@ SplashScreen.preventAutoHideAsync().catch(() => {
   // Gracefully no-ops in environments where splash screen isn't available
 });
 
-// Keep the handoff from the native wordmark to the first app screen gentle.
+// Fade from the native splash screen to the first app screen.
 SplashScreen.setOptions({ duration: 250, fade: true });
 
 Notifications.setNotificationHandler({
@@ -75,11 +75,15 @@ function useNotificationObserver(isAuthenticated: boolean) {
 
 /** Inner component that can use the auth context provided above it. */
 function RootNavigator() {
-  const { session, isLoading, onboardingStatus, hasRegistered, userRole } = useAuth();
-  const segments = useSegments();
-  const segment = segments[0];
+  const { session, isLoading, onboardingStatus, hasRegistered, userRole, pendingCaregiverInvite } = useAuth();
+  const segments: readonly string[] = useSegments();
+  const [segment, screen] = segments;
   const router = useRouter();
   const guidedUserId = useRef<string | null>(null);
+  const authRedirect = getAuthRedirect({
+    authenticated: Boolean(session), isLoading, onboardingStatus, userRole, hasRegistered, segment, screen,
+    resumingCaregiverInvite: Boolean(pendingCaregiverInvite),
+  });
 
   // Register push token whenever a session is active.
   // Gracefully no-ops in Expo Go (see notifications.service).
@@ -116,10 +120,7 @@ function RootNavigator() {
   useEffect(() => {
     if (isLoading || (session && (onboardingStatus === null || userRole === null))) return;
 
-    const destination = getAuthRedirect({
-      authenticated: Boolean(session), isLoading, onboardingStatus, userRole, hasRegistered, segment,
-    });
-    if (destination) router.replace(destination);
+    if (authRedirect) router.replace(authRedirect);
 
     // Dismiss the splash screen after the destination route has mounted and rendered
     const timer = setTimeout(() => {
@@ -127,11 +128,9 @@ function RootNavigator() {
     }, 60);
 
     return () => clearTimeout(timer);
-  }, [session, isLoading, onboardingStatus, hasRegistered, userRole, segment, router]);
+  }, [authRedirect, session, isLoading, onboardingStatus, userRole, segment, router]);
 
-  const concealPrivateScreen = isLoading || Boolean(session && (onboardingStatus === null || userRole === null)) || Boolean(getAuthRedirect({
-    authenticated: Boolean(session), isLoading, onboardingStatus, userRole, hasRegistered, segment,
-  }));
+  const concealPrivateScreen = isLoading || Boolean(session && (onboardingStatus === null || userRole === null)) || Boolean(authRedirect);
 
   return (
     <>
