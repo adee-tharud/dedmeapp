@@ -13,7 +13,7 @@ import {
   TouchableOpacity,
   StyleSheet,
 } from 'react-native';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
@@ -83,7 +83,7 @@ type RoleKey = 'member' | 'caregiver';
 
 // ── Screen ────────────────────────────────────────────────────────────────────
 export default function RoleSelectScreen() {
-  const { user } = useAuth();
+  const { user, pendingCaregiverInvite } = useAuth();
   const [selected, setSelected] = useState<RoleKey | null>(null);
   const [nameSave, setNameSave] = useState<{ userId: string; saved: boolean }>();
   const [nameSaveAttempt, setNameSaveAttempt] = useState(0);
@@ -102,6 +102,10 @@ export default function RoleSelectScreen() {
     });
     return () => { active = false; };
   }, [verifiedId, verifiedEmail, nameSaveAttempt]);
+
+  if (canContinue && pendingCaregiverInvite) {
+    return <Redirect href="/(onboarding)/caregiver-join" />;
+  }
 
   const handleContinue = () => {
     if (!selected || !canContinue) return;

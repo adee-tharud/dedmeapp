@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "studio": "remotion studio src/index.jsx --no-open",
-    "render": "remotion render src/index.jsx PearTapPromo ../PearTap-promo.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p --audio-bitrate=192k"
+    "render": "remotion render src/index.jsx PearTapPromo ../PearTap-promo.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p --audio-bitrate=192k",
+    "render:check-in-reel": "remotion render src/check-in-reel.jsx CheckInReel ../PearTap-check-in-reel.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p --audio-bitrate=160k"
   },
   "dependencies": {
     "@remotion/cli": "4.0.544",

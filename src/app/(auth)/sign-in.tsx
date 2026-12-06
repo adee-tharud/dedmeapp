@@ -48,7 +48,7 @@ function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; col
 }
 
 export default function SignInScreen() {
-  const { session } = useAuth();
+  const { session, pendingCaregiverInvite } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -71,7 +71,7 @@ export default function SignInScreen() {
     try {
       await signIn(result.data);
       await setHasRegistered(true);
-      router.replace('/(tabs)');
+      if (!pendingCaregiverInvite) router.replace('/(tabs)');
     } catch (err: unknown) {
       if (err instanceof Error) {
         setError(err.message);
@@ -127,19 +127,23 @@ export default function SignInScreen() {
           </View>
 
           {/* ── Hero image ───────────────────────────────────────────────── */}
-          <View style={styles.heroWrap}>
-            <Image
-              source={require('../../../assets/visual-story.jpg')}
-              style={styles.heroImage}
-              resizeMode="cover"
-            />
-          </View>
+          {!pendingCaregiverInvite && (
+            <View style={styles.heroWrap}>
+              <Image
+                source={require('../../../assets/visual-story.jpg')}
+                style={styles.heroImage}
+                resizeMode="cover"
+              />
+            </View>
+          )}
 
           {/* ── Heading ──────────────────────────────────────────────────── */}
           <View style={styles.headingBlock}>
-            <Text style={styles.headline}>A familiar place.</Text>
+            <Text style={styles.headline}>{pendingCaregiverInvite ? 'Continue your invite' : 'A familiar place.'}</Text>
             <Text style={styles.subtitle}>
-              Welcome back. Sign in for a little more peace of mind.
+              {pendingCaregiverInvite
+                ? 'Sign in or sign up using the email address that received the invite.'
+                : 'Welcome back. Sign in for a little more peace of mind.'}
             </Text>
           </View>
 
@@ -206,7 +210,7 @@ export default function SignInScreen() {
               onPress={() => router.replace('/(auth)/')}
               accessibilityRole="link"
             >
-              Sign up
+              {pendingCaregiverInvite ? 'Create an account' : 'Sign up'}
             </Text>
           </Text>
 

@@ -135,6 +135,18 @@ test('signed-out setup and feature links retain the sign-in/signup gate', () => 
   }
 });
 
+test('invite recovery permits both auth forms and resumes only the caregiver invite screen', () => {
+  const recovery = { ...readyMember, resumingCaregiverInvite: true };
+  assert.equal(getAuthRedirect({ ...recovery, authenticated: false, hasRegistered: false }), '/(auth)/sign-in');
+  assert.equal(getAuthRedirect({ ...recovery, authenticated: false, segment: '(auth)' }), null);
+  assert.equal(getAuthRedirect({ ...recovery, segment: '(auth)', onboardingStatus: 'incomplete' }), '/(onboarding)/role-select');
+  assert.equal(getAuthRedirect({ ...recovery, segment: '(auth)' }), '/(onboarding)/caregiver-join');
+  assert.equal(getAuthRedirect({ ...recovery, screen: 'caregiver-join' }), null);
+  assert.equal(getAuthRedirect({ ...recovery, screen: 'caregiver-join', resumingCaregiverInvite: false }), '/(tabs)');
+  assert.equal(getAuthRedirect({ ...recovery, screen: 'trusted-circle' }), '/(tabs)');
+  assert.equal(getAuthRedirect({ ...recovery, screen: 'caregiver-join', onboardingStatus: 'pending_deletion' }), '/account-deletion');
+});
+
 test('navigation waits for auth hydration, role resolution, and onboarding status', () => {
   for (const change of [{ isLoading: true }, { userRole: null }, { onboardingStatus: null }]) {
     assert.equal(getAuthRedirect({ ...readyMember, ...change }), null);
