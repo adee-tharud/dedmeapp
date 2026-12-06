@@ -7,7 +7,7 @@ const require=createRequire(import.meta.url),ts=require('typescript');
 async function moduleAt(path,modules={}) {
  const source=await readFile(new URL('../'+path,import.meta.url),'utf8');
  const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText;
- const sandbox={exports:{},require:name=>name in modules?modules[name]:require(name),console,Date,setTimeout,clearTimeout};
+ const sandbox={exports:{},require:name=>name in modules?modules[name]:require(name),console,Date,Error,setTimeout,clearTimeout};
  vm.runInNewContext(output,sandbox);return sandbox.exports;
 }
 const {useDraftStore}=await moduleAt('src/features/messages/messages.draft.store.ts');
@@ -123,6 +123,85 @@ test('signup screen resumes a matching email and carries the edited name without
  assert.equal(route.pathname, '/(auth)/verify-otp');
  assert.equal(route.params.userId, original.userId);
  assert.equal(route.params.resumed, '1');
+});
+
+test('the invite screen recovers from the wrong email and retries the same code under the new account', async () => {
+ const code = 'bcb6cb2b-04c0-49fa-a09c-cde4f230f138';
+ const calls = [];
+ const auth = {
+  user: { id: 'wrong', email: 'wrong@example.test' }, onboardingStatus: 'incomplete', userRole: 'user',
+  pendingCaregiverInvite: null,
+  setPendingCaregiverInvite(value) { auth.pendingCaregiverInvite = value; },
+  refreshUserRole: async () => 'caregiver', refreshOnboardingStatus: async () => 'complete',
+ };
+ const { CaregiverInviteEmailMismatchError, acceptCaregiverInvite } = await moduleAt('src/features/contacts/caregivers.service.ts', {
+  '@/features/limits/account-limits': {},
+  '@/lib/supabase': { supabase: { rpc: async (_name, { token_input, caregiver_id }) => {
+   calls.push([token_input, caregiver_id]);
+   return caregiver_id === 'right'
+    ? { data: { caregiver_user_id: caregiver_id } }
+    : { error: { message: 'Sign in with the verified email address this invitation was sent to.' } };
+  } } },
+ });
+ const state = [];
+ let cursor = 0;
+ let failSwitch = true;
+ const theme = new Proxy({}, { get: (_, key) => key === Symbol.toPrimitive ? () => 1 : theme });
+ const { default: Screen } = await moduleAt('src/app/(onboarding)/caregiver-join.tsx', {
+  react: {
+   createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
+   useState(initial) {
+    const index = cursor++;
+    if (!(index in state)) state[index] = initial;
+    return [state[index], value => { state[index] = value; }];
+   },
+   useCallback: fn => fn,
+  },
+  'react-native': { StyleSheet: { create: value => value }, Platform: { OS: 'android' } },
+  'expo-router': { router: { replace: href => calls.push(href) }, useFocusEffect() {} },
+  'react-native-safe-area-context': {}, '@expo/vector-icons': {}, '@/components/common': {},
+  '@/components/ui/Input': {}, '@/components/ui/Button': {}, '@/theme/tokens': theme,
+  '@/features/auth/AuthContext': { useAuth: () => auth },
+  '@/features/auth/AccountDeletionForm': {},
+  '@/features/auth/auth.service': { signOut: async scope => {
+   assert.equal(scope, 'local');
+   if (failSwitch) throw new Error('Offline');
+  } },
+  '@/features/contacts/caregivers.service': { CaregiverInviteEmailMismatchError },
+  '@/features/contacts': { useAcceptCaregiverInvite: id => ({ mutateAsync: value => acceptCaregiverInvite(value, id) }) },
+ });
+ const render = () => { cursor = 0; return Screen().type(); };
+ function find(element, value) {
+  if (!element?.props) return undefined;
+  if (element.props.label === value || element.props.children.includes(value)) return element.props;
+  for (const child of element.props.children.flat()) {
+   const match = find(child, value);
+   if (match) return match;
+  }
+ }
+ const press = async label => {
+  find(render(), label).onPress();
+  await new Promise(resolve => setImmediate(resolve));
+ };
+ find(render(), 'Invite code').onChangeText(code);
+ await press('Link My Account');
+ assert.ok(find(render(), 'Use a different email'));
+ assert.ok(find(render(), 'Delete this unfinished account'));
+ await press('Use a different email');
+ assert.equal(auth.pendingCaregiverInvite, null);
+ assert.ok(find(render(), 'Could not sign out. Please try again.'));
+ assert.deepEqual(calls, [[code, 'wrong']]);
+
+ failSwitch = false;
+ await press('Use a different email');
+ assert.equal(auth.pendingCaregiverInvite, code);
+ assert.equal(calls.at(-1), '/(auth)/sign-in');
+ auth.user = { id: 'right', email: 'right@example.test' };
+ state.length = 0;
+ assert.equal(find(render(), 'Invite code').value, code);
+ await press('Link My Account');
+ assert.equal(auth.pendingCaregiverInvite, null);
+ assert.deepEqual(calls.slice(-2), [[code, 'right'], '/(tabs)/caregiver-home']);
 });
 
 test('resumed signup keeps the latest name through resend, verification and a failed profile write', async () => {

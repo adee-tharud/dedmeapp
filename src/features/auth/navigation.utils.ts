@@ -7,11 +7,13 @@ interface NavigationState {
   userRole: 'caregiver' | 'user' | null;
   hasRegistered: boolean;
   segment: string | undefined;
+  screen?: string;
+  resumingCaregiverInvite?: boolean;
 }
 
 /** The same auth/setup gate serves normal navigation and incoming deep links. */
 export function getAuthRedirect(state: NavigationState) {
-  const { authenticated, isLoading, onboardingStatus, userRole, hasRegistered, segment } = state;
+  const { authenticated, isLoading, onboardingStatus, userRole, hasRegistered, segment, screen, resumingCaregiverInvite } = state;
   if (isLoading || (authenticated && (onboardingStatus === null || userRole === null))) return null;
 
   const protectedRoute = ['(tabs)', 'message', '(onboarding)', 'welfare-check', 'settings', 'safety-plan', 'invite-caregiver', 'account-deletion']
@@ -19,7 +21,7 @@ export function getAuthRedirect(state: NavigationState) {
   const welcomeRoute = !segment || segment === 'index';
 
   if (!authenticated && protectedRoute) {
-    return hasRegistered ? '/(auth)/sign-in' : '/(auth)/';
+    return hasRegistered || resumingCaregiverInvite ? '/(auth)/sign-in' : '/(auth)/';
   }
   if (authenticated && onboardingStatus === 'pending_deletion') {
     return segment === 'account-deletion' ? null : '/account-deletion';
@@ -33,6 +35,10 @@ export function getAuthRedirect(state: NavigationState) {
   }
   if (authenticated && onboardingStatus === 'complete'
       && (welcomeRoute || segment === '(auth)' || segment === '(onboarding)')) {
+    if (resumingCaregiverInvite) {
+      if (welcomeRoute || segment === '(auth)') return '/(onboarding)/caregiver-join';
+      if (screen === 'caregiver-join') return null;
+    }
     return userRole === 'caregiver' ? '/(tabs)/caregiver-home' : '/(tabs)';
   }
   if (!authenticated && welcomeRoute && hasRegistered) return '/(auth)/sign-in';

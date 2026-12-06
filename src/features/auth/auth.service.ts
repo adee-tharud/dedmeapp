@@ -94,14 +94,14 @@ export async function signIn({ email, password }: SignInInput) {
 /**
  * Sign out the current user and clear their session and 30-day metadata from SecureStore.
  */
-export async function signOut() {
+export async function signOut(scope: 'local' | 'global' = 'global') {
   const { data } = await supabase.auth.getSession();
   useDraftStore.getState().bindToUser(null);
   await queryClient.cancelQueries();
   queryClient.clear();
   const pushReleased = await signOutWithPushHandoff(data.session?.user.id, async () => {
     await Promise.allSettled([clearSessionMetadata(), clearPendingPasswordReset()]);
-    const { error } = await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut({ scope });
     if (error) throw error;
   });
   return { pushReleased };
@@ -248,10 +248,17 @@ export async function getAuthUser() {
 }
 
 /** Permanently deletes only the server-verified current account after fresh reauthentication. */
-export async function deleteAccount(password: string): Promise<{ localCleanupComplete: boolean }> {
+export async function deleteAccount(password: string, unfinishedAccountId?: string): Promise<{ localCleanupComplete: boolean }> {
   const user = await getAuthUser();
   if (!user) throw new Error('Please sign in again.');
-  const { data, error } = await supabase.functions.invoke('delete-account', { body: { password } });
+  if (unfinishedAccountId && user.id !== unfinishedAccountId) {
+    throw new Error('The signed-in account changed. Please try again.');
+  }
+  const { data, error } = await supabase.functions.invoke('delete-account', {
+    // Older deployments only accept POST for full account deletion.
+    method: unfinishedAccountId ? 'DELETE' : 'POST',
+    body: { password, ...(unfinishedAccountId && { unfinishedAccountId }) },
+  });
   if (error) throw new Error(await getFunctionErrorMessage(error, 'Could not delete your account. Please try again.'));
   if (data?.deleted !== true) throw new Error('Account deletion was not confirmed. Please try again.');
   useDraftStore.getState().bindToUser(null);
