@@ -1,0 +1,67 @@
+1
+00:00:00,000 --> 00:00:02,850
+If you missed a check-in,
+who would you want to call?
+
+2
+00:00:03,180 --> 00:00:05,860
+With PearTap, you invite
+someone you trust.
+
+3
+00:00:06,120 --> 00:00:07,050
+They accept.
+
+4
+00:00:07,250 --> 00:00:08,990
+Pick a time that fits your day.
+
+5
+00:00:09,250 --> 00:00:11,770
+When it comes around,
+tap “I’m okay.”
+
+6
+00:00:12,060 --> 00:00:13,940
+Jo can see your last check-in.
+
+7
+00:00:14,100 --> 00:00:16,360
+Where you spend your day stays yours.
+
+8
+00:00:16,620 --> 00:00:19,590
+Miss a check-in
+and PearTap reminds you first.
+
+9
+00:00:19,850 --> 00:00:23,100
+If both reminder windows pass
+and you’re still overdue,
+
+10
+00:00:23,220 --> 00:00:24,900
+it asks Jo to check on you.
+
+11
+00:00:25,170 --> 00:00:29,780
+And if you can’t be there, you can leave
+a Secret Message for the person who needs it.
+
+12
+00:00:30,070 --> 00:00:31,100
+Save a draft.
+
+13
+00:00:31,250 --> 00:00:33,160
+When you’re ready, activate it.
+
+14
+00:00:33,340 --> 00:00:37,230
+Your message sends only when
+your plan’s delivery conditions are met.
+
+15
+00:00:37,570 --> 00:00:41,070
+PearTap. A daily check-in
+for people who live alone.

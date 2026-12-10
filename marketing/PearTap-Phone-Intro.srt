@@ -1,0 +1,54 @@
+1
+00:00:00,000 --> 00:00:01,600
+Who would you want checking on you?
+
+2
+00:00:01,940 --> 00:00:03,540
+Pick a daily check-in time.
+
+3
+00:00:03,730 --> 00:00:05,610
+One tap says, “I’m okay.”
+
+4
+00:00:05,930 --> 00:00:07,510
+Invite someone you trust.
+
+5
+00:00:07,650 --> 00:00:09,660
+They join your Circle when they accept.
+
+6
+00:00:09,900 --> 00:00:10,700
+Miss a check-in?
+
+7
+00:00:10,940 --> 00:00:12,540
+Two reminders come first.
+
+8
+00:00:12,740 --> 00:00:13,630
+Still overdue?
+
+9
+00:00:13,910 --> 00:00:16,260
+PearTap asks your contact to check on you.
+
+10
+00:00:16,600 --> 00:00:19,780
+If I’m no longer here, there’s something
+I want my son to know.
+
+11
+00:00:20,030 --> 00:00:21,080
+I choose Ben.
+
+12
+00:00:21,310 --> 00:00:25,480
+PearTap sends my Secret Message
+only if my plan’s conditions are met.
+
+13
+00:00:25,770 --> 00:00:29,160
+PearTap. A daily check-in
+for people who live alone.

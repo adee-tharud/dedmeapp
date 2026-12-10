@@ -1,0 +1,97 @@
+1
+00:00:00,000 --> 00:00:03,250
+If I miss a check-in,
+I want my sister Jo to call.
+
+2
+00:00:03,580 --> 00:00:06,830
+If I’m gone, there’s something
+I want my son Ben to know.
+
+3
+00:00:07,200 --> 00:00:08,180
+I live alone.
+
+4
+00:00:08,400 --> 00:00:10,880
+I chose Jo, she accepted my invitation,
+
+5
+00:00:10,880 --> 00:00:14,040
+and every morning at nine
+I tap “I’m okay.”
+
+6
+00:00:14,400 --> 00:00:16,200
+Jo can see my last check-in.
+
+7
+00:00:16,460 --> 00:00:18,600
+PearTap doesn’t track my location.
+
+8
+00:00:18,870 --> 00:00:21,300
+If I forget, I get two reminders.
+
+9
+00:00:21,500 --> 00:00:23,950
+If I’m still overdue after both windows,
+
+10
+00:00:24,060 --> 00:00:26,230
+PearTap asks Jo to check on me.
+
+11
+00:00:26,530 --> 00:00:28,250
+For Ben, it’s different.
+
+12
+00:00:28,480 --> 00:00:30,300
+There are words I want him to have
+
+13
+00:00:30,300 --> 00:00:32,760
+only when I’m no longer here
+to say them myself.
+
+14
+00:00:32,940 --> 00:00:35,540
+So I write him a Secret Message now.
+
+15
+00:00:35,920 --> 00:00:38,900
+Ben, there’s a letter
+inside my blue notebook.
+
+16
+00:00:39,150 --> 00:00:41,670
+Whenever you wish you could call me,
+open it.
+
+17
+00:00:41,980 --> 00:00:43,050
+Love, Mum.
+
+18
+00:00:43,550 --> 00:00:45,200
+I activate it when I’m ready.
+
+19
+00:00:45,400 --> 00:00:47,800
+It can be sent if Jo reports an emergency
+
+20
+00:00:47,800 --> 00:00:49,920
+or her response window expires.
+
+21
+00:00:50,150 --> 00:00:52,500
+I can choose an extra two-day wait.
+
+22
+00:00:52,720 --> 00:00:53,650
+That’s my plan.
+
+23
+00:00:53,940 --> 00:00:55,040
+Who would you choose?
