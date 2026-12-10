@@ -122,6 +122,18 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 - Press `a` to open in Android emulator
 - Scan the QR code using Expo Go or your custom development client
 
+### Crash reporting
+
+Create a React Native project in Sentry. In the EAS `preview` and `production` environments, set:
+
+- `EXPO_PUBLIC_SENTRY_DSN` to the project's client DSN. Reporting is off when the DSN is empty.
+- `SENTRY_ORG` and `SENTRY_PROJECT` to the organization and project slugs.
+- `SENTRY_AUTH_TOKEN` as a sensitive EAS variable. Use a Sentry organization token for release and artifact uploads.
+
+Reporting runs in iOS and Android release builds. EAS uploads JavaScript source maps and native debug information when the upload credentials are set. A local native build needs the regenerated native projects and a Sentry upload token exported in the build shell if you want artifact uploads.
+
+Build with the EAS `preview` profile first. In a temporary preview build, wire a button to throw a synthetic JavaScript error, and another to call `Sentry.nativeCrash()`. Trigger them separately and reopen the app after each crash. In Sentry, confirm the reports have the `preview` environment, readable stack traces, and only diagnostic data. Remove the test buttons before the production build. Enable Sentry's IP-address and server-side data scrubbing for the project, and update the store privacy disclosures before enabling production reporting. [Expo's Sentry setup](https://docs.expo.dev/guides/using-sentry/) · [Sentry data scrubbing](https://docs.sentry.io/security-legal-pii/scrubbing/)
+
 ---
 
 ## 🔒 Security & Privacy Promise

@@ -48,7 +48,7 @@ export function Plant({x, y, scale = 1, sway = 0, pot = '#e4a554'}) {
   </g>;
 }
 
-export function Character({x, y, scale = 1, person = 'mom', tilt = 0, eyes = 1, talking = 0, look = 0,
+export function Character({x, y, scale = 1, person = 'mom', tilt = 0, eyes = 1, talking = 0, look = 0, glassesLift = 0,
   children}) {
   const mom = person === 'mom';
   const complexion = mom ? skin : '#bb795c';
@@ -99,9 +99,11 @@ export function Character({x, y, scale = 1, person = 'mom', tilt = 0, eyes = 1, 
       <ellipse cx="-42" cy="42" rx="10" ry="4.2" fill="#a74646" opacity=".29" />
       <ellipse cx="42" cy="42" rx="10" ry="4.2" fill="#a74646" opacity=".29" />
       {mom && <>
+        <g transform={`translate(0 ${-glassesLift})`}>
         <path d="M-63 16l15 3m94 0 17-3M-12 21q12-7 24 0" stroke="#673e44" strokeWidth="2.8" fill="none" />
         <rect x="-49" y="12" width="37" height="24" rx="10" fill="none" stroke="#673e44" strokeWidth="3.1" />
         <rect x="12" y="12" width="37" height="24" rx="10" fill="none" stroke="#673e44" strokeWidth="3.1" />
+        </g>
         <path d="m-56 42 6 3m101 0 5-3m-65 25q9 3 18 0" stroke={shade} strokeWidth="1.4" fill="none" strokeLinecap="round" />
       </>}
       {talking > .22 ? <><ellipse cx="2" cy="55" rx={8 + talking * 4} ry={4 + talking * 7} fill="#65333d" />

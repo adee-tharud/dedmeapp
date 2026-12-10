@@ -11,7 +11,7 @@ export function AppWordmark({x = 0, y = 0, scale = 1}) {
   </g>;
 }
 
-function CheckInCloseup({time}) {
+export function CheckInCloseup({time}) {
   const done = time >= 1.9;
   const approach = ramp(time, 1.42, 1.9);
   const settle = ramp(time, 1.92, 2.28);
