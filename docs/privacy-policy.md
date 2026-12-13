@@ -19,6 +19,8 @@ Invited caregivers receive an invitation and may get reminders. Connected caregi
 
 We use service providers to host PearTap, manage sign-ins, send notifications and emails, and diagnose crashes when crash reporting is enabled. We require these providers to protect the information they handle for us. We may also disclose information when required by law.
 
+When bot protection is enabled, we use Cloudflare Turnstile to protect sign-in and account creation against automated abuse. Cloudflare processes technical signals such as your IP address and browser information to perform this check. [Cloudflare Turnstile Privacy Addendum](https://developers.cloudflare.com/turnstile/reference/turnstile-privacy-addendum/)
+
 PearTap encrypts Secret Messages on your phone before uploading them. An active message can become eligible if a caregiver reports an emergency or the response window ends without the required confirmations that you’re safe. When the message is due and the safety checks allow it, PearTap decrypts it and sends the readable message and the recipient’s email address to our email delivery provider in the United States. Recipients can keep or forward emails they receive.
 
 ## Where we process information

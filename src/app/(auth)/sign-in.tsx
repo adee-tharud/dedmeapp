@@ -7,6 +7,7 @@
  */
 import React, { useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   Image,
@@ -47,7 +48,8 @@ export default function SignInScreen() {
   const { requestCaptchaToken, turnstileChallenge } = useTurnstile();
 
   const parseResult = signInSchema.safeParse({ email, password });
-  const isFormValid = parseResult.success;
+  const isSignInDisabled = !parseResult.success || isLoading || isResettingPassword;
+  const signInLabel = isLoading ? 'Signing in…' : 'Sign in';
 
   const handleSignIn = async () => {
     if (requestInFlight.current) return;
@@ -188,16 +190,16 @@ export default function SignInScreen() {
 
           {/* ── Sign in button ───────────────────────────────────────────── */}
           <TouchableOpacity
-            style={[styles.btn, (!isFormValid || isLoading || isResettingPassword) && styles.btnDisabled]}
+            style={[styles.btn, isSignInDisabled && styles.btnDisabled]}
             activeOpacity={0.88}
             onPress={handleSignIn}
-            disabled={!isFormValid || isLoading || isResettingPassword}
+            disabled={isSignInDisabled}
             accessibilityRole="button"
-            accessibilityLabel="Sign in"
+            accessibilityLabel={signInLabel}
+            accessibilityState={{ busy: isLoading, disabled: isSignInDisabled }}
           >
-            <Text style={styles.btnText}>
-              {isLoading ? 'Signing in…' : 'Sign in'}
-            </Text>
+            {isLoading && <ActivityIndicator size="small" color={colors.white} aria-hidden />}
+            <Text style={styles.btnText}>{signInLabel}</Text>
           </TouchableOpacity>
 
           <AuthLegalNotice />
@@ -313,6 +315,8 @@ const styles = StyleSheet.create({
 
   // Button
   btn: {
+    flexDirection: 'row',
+    gap: spacing[2],
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.brand[600],

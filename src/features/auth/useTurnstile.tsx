@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Keyboard, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
+import { Keyboard, Modal, StyleSheet, View } from 'react-native';
 import { TurnstileFrame } from './TurnstileFrame';
 import { getTurnstileUrl } from './turnstile';
 
 const siteKey = process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY?.trim();
 const page = process.env.EXPO_PUBLIC_TURNSTILE_PAGE_URL?.trim();
-const challengeTimeoutMs = 120_000;
+const challengeTimeoutMs = 30_000;
 
 interface Challenge {
   url: string;
@@ -37,12 +36,12 @@ export function useTurnstile() {
     });
   }, []);
 
-  const finish = useCallback((current: Challenge, token?: string) => {
+  const finish = useCallback((current: Challenge, result: string | Error) => {
     if (pending.current !== current) return;
     pending.current = null;
     setChallenge(null);
-    if (token) current.resolve(token);
-    else current.reject(new Error('Security check canceled. Try again to continue.'));
+    if (typeof result === 'string') current.resolve(result);
+    else current.reject(result);
   }, []);
 
   return {
@@ -53,57 +52,28 @@ export function useTurnstile() {
 
 function TurnstileChallenge({ challenge, finish }: {
   challenge: Challenge;
-  finish: (challenge: Challenge, token?: string) => void;
+  finish: (challenge: Challenge, result: string | Error) => void;
 }) {
-  const [failed, setFailed] = useState(false);
-  const fail = useCallback(() => setFailed(true), []);
+  const fail = useCallback(() => {
+    finish(challenge, new Error('The security check couldn’t finish. Check your connection and try again.'));
+  }, [challenge, finish]);
   const submit = useCallback((token: string) => finish(challenge, token), [challenge, finish]);
-  const cancel = () => finish(challenge);
+  const cancel = () => finish(challenge, new Error('Security check canceled. Try again to continue.'));
 
   useEffect(() => {
-    if (failed) return;
     const timeout = setTimeout(fail, challengeTimeoutMs);
     return () => clearTimeout(timeout);
-  }, [fail, failed]);
+  }, [fail]);
 
   return (
-    <Modal transparent animationType="fade" onRequestClose={cancel}>
-      <View style={styles.backdrop}>
-        <View style={styles.panel} accessibilityViewIsModal onAccessibilityEscape={cancel}>
-          <Text style={styles.title} accessibilityRole="header">Security check</Text>
-          {failed ? (
-            <Text accessibilityRole="alert" style={styles.body}>The security check couldn’t finish. Check your connection and try again.</Text>
-          ) : (
-            <View style={styles.frame}>
-              <TurnstileFrame challengeUrl={challenge.url} onToken={submit} onFailure={fail} />
-            </View>
-          )}
-          <View style={styles.actions}>
-            <Pressable accessibilityRole="button" onPress={cancel} style={styles.button}>
-              <Text style={styles.buttonText}>Cancel</Text>
-            </Pressable>
-            {failed && (
-              <Pressable accessibilityRole="button" style={styles.button} onPress={() => setFailed(false)}>
-                <Text style={styles.buttonText}>Try again</Text>
-              </Pressable>
-            )}
-          </View>
-        </View>
+    <Modal transparent onRequestClose={cancel}>
+      <View style={styles.frame} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
+        <TurnstileFrame challengeUrl={challenge.url} onToken={submit} onFailure={fail} />
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', padding: spacing[4] },
-  panel: {
-    width: '100%', maxWidth: 384, alignSelf: 'center', backgroundColor: colors.white,
-    borderRadius: radii.xl, padding: spacing[4], gap: spacing[3],
-  },
-  title: { fontSize: fontSizes.lg, fontWeight: fontWeights.bold, color: colors.brand[900] },
-  body: { fontSize: fontSizes.sm, color: colors.brand[900] },
-  frame: { height: 146 },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing[2] },
-  button: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing[3] },
-  buttonText: { color: colors.brand[900], fontSize: fontSizes.sm, fontWeight: fontWeights.semibold },
+  frame: { height: 146, opacity: 0 },
 });
