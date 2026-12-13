@@ -39,12 +39,13 @@ import { updateProfile } from './profile.service';
  * Returns the user (without a session — session is granted after OTP is verified).
  * Throws an AuthError on failure so the calling component can display it.
  */
-export async function signUp({ name, email, password }: SignUpInput) {
+export async function signUp({ name, email, password, captchaToken }: SignUpInput & { captchaToken?: string }) {
   const trimmedName = name.trim();
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
     options: {
+      ...(captchaToken && { captchaToken }),
       // No emailRedirectTo — OTP flow does not use deep links
       data: {
         name: trimmedName,
@@ -82,8 +83,12 @@ export async function signUp({ name, email, password }: SignUpInput) {
  *
  * Upon successful sign-in, begins a fresh 30-day session tracking window.
  */
-export async function signIn({ email, password }: SignInInput) {
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+export async function signIn({ email, password, captchaToken }: SignInInput & { captchaToken?: string }) {
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email,
+    password,
+    ...(captchaToken && { options: { captchaToken } }),
+  });
   if (error) throw error;
   if (data?.session) {
     await recordSessionStart();
@@ -146,10 +151,11 @@ export async function verifyOtp({ email, token, type }: VerifyOtpInput) {
  * Should only be callable after the client-side cooldown (60 s) to avoid
  * flooding; Supabase also applies its own server-side rate limit.
  */
-export async function resendOtp(email: string) {
+export async function resendOtp(email: string, captchaToken?: string) {
   const { error } = await supabase.auth.resend({
     type: 'signup',
     email,
+    ...(captchaToken && { options: { captchaToken } }),
   });
   if (error) throw error;
 

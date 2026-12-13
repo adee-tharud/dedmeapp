@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+    <title>PearTap Security Check</title>
+    <style>
+      body { margin: 0; display: grid; min-height: 100vh; place-items: center; }
+    </style>
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" defer></script>
+    <script src="./challenge.js" defer></script>
+  </head>
+  <body>
+    <div id="widget"></div>
+    <noscript>JavaScript is required for the security check.</noscript>
+  </body>
+</html>

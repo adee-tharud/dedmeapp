@@ -9,30 +9,82 @@ import {
   Alert,
   ActivityIndicator,
   Modal,
+  Pressable,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { router } from 'expo-router';
+import { Link, router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
+import { EditLabel } from '@/components/common';
+import { BottomSheetPanel, bottomSheetLayout } from '@/components/ui/BottomSheetPanel';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { AccountDeletionForm } from '@/features/auth/AccountDeletionForm';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useProfile, useSignOut } from '@/features/auth';
 import { formatReminderTime, useUpdateSettings } from '@/features/settings';
+import { TERMS_URL } from '@/lib/legal-links';
 import { avatarInitial } from '@/utils';
 
 const profileAvatarSize = 52;
 const rowIconSize = 36;
+const supportEmail = 'support@peartap.com';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
+type ActionRowItem = {
+  type: 'link';
+  icon: string;
+  iconColor: string;
+  iconBg: string;
+  label: string;
+  sublabel?: string;
+} & (
+  | { href: `https://${string}` | `mailto:${string}`; onPress?: never; showChevron?: never }
+  | { href?: never; onPress: () => void; showChevron?: boolean }
+);
+
 type RowItem =
-  | { type: 'link'; icon: string; iconColor: string; iconBg: string; label: string; sublabel?: string; onPress: () => void }
+  | ActionRowItem
   | { type: 'toggle'; icon: string; iconColor: string; iconBg: string; label: string; sublabel?: string; value: boolean; onToggle: (v: boolean) => void };
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
+function ActionRow({ row }: { row: ActionRowItem }) {
+  const isEmailLink = row.href?.startsWith('mailto:');
+  const externalIcon = isEmailLink ? 'mail-outline' : 'open-outline';
+  const trailingIcon = row.href ? externalIcon : row.showChevron ? 'chevron-forward' : null;
+  const button = (
+    <TouchableOpacity
+      style={styles.row}
+      onPress={row.onPress}
+      activeOpacity={0.7}
+      accessibilityRole={row.href ? 'link' : 'button'}
+      accessibilityLabel={isEmailLink && row.sublabel ? `${row.label}, ${row.sublabel}` : row.label}
+    >
+      <View style={[styles.rowIcon, { backgroundColor: row.iconBg }]}>
+        <Ionicons name={row.icon as any} size={18} color={row.iconColor} />
+      </View>
+      <View style={styles.rowContent}>
+        <Text style={styles.rowLabel}>{row.label}</Text>
+        {row.sublabel && <Text style={styles.rowSublabel}>{row.sublabel}</Text>}
+      </View>
+      {trailingIcon && <Ionicons name={trailingIcon} size={18} color={colors.grey[500]} aria-hidden />}
+    </TouchableOpacity>
+  );
+
+  return row.href ? (
+    <Link
+      href={row.href}
+      asChild
+      target={isEmailLink ? undefined : '_blank'}
+      rel={isEmailLink ? undefined : 'noopener noreferrer'}
+    >
+      {button}
+    </Link>
+  ) : button;
+}
+
 function SectionGroup({ title, rows }: { title?: string; rows: RowItem[] }) {
   return (
     <View style={styles.group}>
@@ -41,21 +93,7 @@ function SectionGroup({ title, rows }: { title?: string; rows: RowItem[] }) {
         {rows.map((row, i) => (
           <View key={row.label}>
             {row.type === 'link' ? (
-              <TouchableOpacity
-                style={styles.row}
-                onPress={row.onPress}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={row.label}
-              >
-                <View style={[styles.rowIcon, { backgroundColor: row.iconBg }]}>
-                  <Ionicons name={row.icon as any} size={18} color={row.iconColor} />
-                </View>
-                <View style={styles.rowContent}>
-                  <Text style={styles.rowLabel}>{row.label}</Text>
-                  {row.sublabel && <Text style={styles.rowSublabel}>{row.sublabel}</Text>}
-                </View>
-              </TouchableOpacity>
+              <ActionRow row={row} />
             ) : (
               <View style={styles.row} accessibilityLabel={row.label}>
                 <View style={[styles.rowIcon, { backgroundColor: row.iconBg }]}>
@@ -88,6 +126,7 @@ export default function SettingsScreen() {
   const { data: profile, isLoading: profileLoading } = useProfile();
   const signOutMutation = useSignOut();
 
+  const [logoutVisible, setLogoutVisible] = useState(false);
   const [deleteVisible, setDeleteVisible] = useState(false);
   const [editNameVisible, setEditNameVisible] = useState(false);
   const [nameInput, setNameInput] = useState('');
@@ -114,31 +153,19 @@ export default function SettingsScreen() {
     );
   };
 
-  const handleLogout = () => {
-    Alert.alert(
-      'Log out',
-      'Are you sure you want to log out?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Log out',
-          style: 'destructive',
-          onPress: () => {
-            signOutMutation.mutate(undefined, {
-              onSuccess: ({ pushReleased }) => {
-                router.replace('/(auth)/sign-in');
-                if (!pushReleased) {
-                  Alert.alert('Device notifications are pending', 'This device may still receive alerts from your previous account. When you are back online, sign in to that account and log out again before sharing this device.');
-                }
-              },
-              onError: () =>
-                Alert.alert('Error', 'Could not log out. Please try again.'),
-            });
-          },
-        },
-      ],
-      { cancelable: true },
-    );
+  const closeLogout = () => setLogoutVisible(false);
+
+  const confirmLogout = () => {
+    closeLogout();
+    signOutMutation.mutate(undefined, {
+      onSuccess: ({ pushReleased }) => {
+        router.replace('/(auth)/sign-in');
+        if (!pushReleased) {
+          Alert.alert('Device notifications are pending', 'This device may still receive alerts from your previous account. When you are back online, sign in to that account and log out again before sharing this device.');
+        }
+      },
+      onError: () => Alert.alert('Error', 'Could not log out. Please try again.'),
+    });
   };
 
   const handleDeleteAccount = () => setDeleteVisible(true);
@@ -180,6 +207,7 @@ export default function SettingsScreen() {
               {displayEmail}
             </Text>
           </View>
+          <EditLabel />
         </TouchableOpacity>
 
         {/* ── Safety plan ────────────────────────────────────────────────── */}
@@ -195,6 +223,7 @@ export default function SettingsScreen() {
                   iconBg: colors.brand[100],
                   label: 'Check-in reminder',
                   sublabel: `Every day · ${formatReminderTime(profile?.reminder_time)}`,
+                  showChevron: true,
                   onPress: () => router.push('/settings/rhythm'),
                 }]),
             {
@@ -204,6 +233,7 @@ export default function SettingsScreen() {
               iconBg: colors.caregiver[50],
               label: 'How PearTap works',
               sublabel: 'See what happens if you miss a check-in',
+              showChevron: true,
               onPress: () => router.push('/safety-plan'),
             },
           ]}
@@ -219,7 +249,8 @@ export default function SettingsScreen() {
               iconColor: colors.warning,
               iconBg: colors.surface.warning,
               label: 'Privacy and security',
-              onPress: () => {},
+              showChevron: true,
+              onPress: () => router.push('/settings/privacy'),
             },
           ]}
         />
@@ -234,15 +265,7 @@ export default function SettingsScreen() {
               iconColor: colors.grey[500],
               iconBg: colors.grey[100],
               label: 'Terms of service',
-              onPress: () => {},
-            },
-            {
-              type: 'link',
-              icon: 'shield-outline',
-              iconColor: colors.grey[500],
-              iconBg: colors.grey[100],
-              label: 'Privacy policy',
-              onPress: () => {},
+              href: TERMS_URL,
             },
             {
               type: 'link',
@@ -250,7 +273,8 @@ export default function SettingsScreen() {
               iconColor: colors.grey[500],
               iconBg: colors.grey[100],
               label: 'Help & support',
-              onPress: () => {},
+              sublabel: supportEmail,
+              href: `mailto:${supportEmail}`,
             },
           ]}
         />
@@ -261,7 +285,7 @@ export default function SettingsScreen() {
             {/* Log out */}
             <TouchableOpacity
               style={styles.row}
-              onPress={handleLogout}
+              onPress={() => setLogoutVisible(true)}
               disabled={signOutMutation.isPending}
               activeOpacity={0.7}
               accessibilityRole="button"
@@ -302,6 +326,29 @@ export default function SettingsScreen() {
         {/* ── Version ───────────────────────────────────────────────────────  */}
         <Text style={styles.version}>PearTap · v1.0.0</Text>
       </ScrollView>
+
+      <Modal
+        visible={logoutVisible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={closeLogout}
+      >
+        <View style={bottomSheetLayout.backdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeLogout} accessible={false} />
+          <BottomSheetPanel
+            title="Log out"
+            subtitle="Are you sure you want to log out?"
+            icon="log-out-outline"
+            onClose={closeLogout}
+          >
+            <View style={bottomSheetLayout.actions}>
+              <Button label="Log out" variant="danger" onPress={confirmLogout} disabled={signOutMutation.isPending} />
+              <Button label="Cancel" variant="ghost" onPress={closeLogout} />
+            </View>
+          </BottomSheetPanel>
+        </View>
+      </Modal>
 
       <Modal visible={deleteVisible} transparent animationType="fade" onRequestClose={() => {}}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>

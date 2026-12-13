@@ -3,7 +3,6 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button } from '@/components/ui/Button';
 import { BackButton } from '@/components/common';
 import { useAuth, useProfile } from '@/features/auth';
 import { formatReminderTime } from '@/features/settings/reminder-time.utils';
@@ -45,8 +44,11 @@ export default function SafetyPlanScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
-        <BackButton onPress={() => router.back()} />
-        <Text style={styles.headerTitle}>Your safety plan</Text>
+        <View style={styles.headerSide}>
+          <BackButton showArrow onPress={() => router.back()} />
+        </View>
+        <Text style={styles.headerTitle} accessibilityRole="header">Your safety plan</Text>
+        <View style={styles.headerSide} />
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -90,7 +92,6 @@ export default function SafetyPlanScreen() {
 
         {userRole !== 'caregiver' && (
           <View style={styles.actions}>
-            <Button label="Take a quick tour" onPress={() => router.push('/settings/rhythm?tour=1')} />
             <TouchableOpacity onPress={() => router.push('/settings/rhythm')} accessibilityRole="button" accessibilityLabel="Edit reminder time">
               <Text style={styles.editLink}>Edit reminder time</Text>
             </TouchableOpacity>
@@ -106,14 +107,21 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing[3],
+    gap: spacing[2],
     minHeight: 60,
     paddingHorizontal: spacing[4],
     paddingVertical: spacing[2],
     borderBottomWidth: 1,
     borderBottomColor: colors.grey[100],
   },
-  headerTitle: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold, color: colors.brand[900] },
+  headerSide: { width: 72, flexShrink: 0 },
+  headerTitle: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: fontSizes.xl,
+    fontWeight: fontWeights.bold,
+    color: colors.brand[900],
+  },
   content: { paddingHorizontal: spacing[5], paddingTop: spacing[6], paddingBottom: spacing[12], gap: spacing[6] },
   hero: { gap: spacing[3] },
   eyebrow: {

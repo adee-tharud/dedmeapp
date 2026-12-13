@@ -20,6 +20,7 @@ import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { EditLabel } from '@/components/common';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { formatReminderTime } from '@/features/settings';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -55,6 +56,8 @@ export default function HomeScreen() {
   const checkedIn        = isCheckedInToday(latestCheckIn?.checked_in_at)
     && (latestCheckIn?.member_initiated !== false || readiness.data?.has_checked_in !== false);
   const frequencyDays    = profile?.check_in_frequency_days ?? 1;
+  const rhythmLabel      = frequencyDays === 1 ? 'Every day' : `Every ${frequencyDays} days`;
+  const reminderLabel    = formatReminderTime(profile?.reminder_time);
   const checkInDue       = isCheckInDue(
     latestCheckIn?.checked_in_at,
     frequencyDays,
@@ -199,7 +202,7 @@ export default function HomeScreen() {
           ) : !checkedIn ? (
             <>
               <Text style={styles.captionTitle}>
-                Your check-in opens at {formatReminderTime(profile?.reminder_time)}.
+                Your check-in opens at {reminderLabel}.
               </Text>
               <Text style={styles.captionSub}>You can still check in early whenever you like.</Text>
             </>
@@ -216,21 +219,19 @@ export default function HomeScreen() {
           style={styles.rhythmCard}
           onPress={() => router.push('/settings/rhythm')}
           activeOpacity={0.85}
-          accessibilityLabel="Check-in rhythm and reminder time"
+          accessibilityRole="button"
+          accessibilityLabel={`Edit check-in reminder, ${reminderLabel}, ${rhythmLabel}`}
         >
           <View style={styles.rhythmCol}>
             <Text style={styles.rhythmColLabel}>Your rhythm</Text>
-            <Text style={styles.rhythmColValue}>
-              {frequencyDays === 1 ? 'Every day' : `Every ${frequencyDays} days`}
-            </Text>
+            <Text style={styles.rhythmColValue}>{rhythmLabel}</Text>
           </View>
           <View style={styles.rhythmDivider} />
           <View style={styles.rhythmCol}>
             <Text style={styles.rhythmColLabel}>Reminder</Text>
-            <Text style={styles.rhythmColValue}>
-              {formatReminderTime(profile?.reminder_time)}
-            </Text>
+            <Text style={styles.rhythmColValue}>{reminderLabel}</Text>
           </View>
+          <EditLabel style={styles.rhythmEdit} />
         </TouchableOpacity>
 
         {/* ── Check-in error ───────────────────────────────────────────────── */}
@@ -413,7 +414,10 @@ const styles = StyleSheet.create({
     width: 1,
     height: 36,
     backgroundColor: colors.brand[100],
-    marginHorizontal: spacing[4],
+    marginHorizontal: spacing[3],
+  },
+  rhythmEdit: {
+    marginStart: spacing[2],
   },
 
   // Error

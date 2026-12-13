@@ -10,39 +10,31 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
 import { CaregiverForm, type CaregiverDetails } from '@/components/contacts/CaregiverForm';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 import { useAuth } from '../../features/auth/AuthContext';
 import { useMemberSetup } from '@/features/auth/useMemberSetup';
 import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
 
-// ── Pear Mark icon ────────────────────────────────────────────────────────────
-function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 25 25" fill="none">
-      <Path
-        d="M12.5 5.41598C7.95455 5.41598 6.81818 7.97042 5.68182 10.5249C4.54545 13.0793 0 14.7823 0 18.1882C0 22.4456 5.68182 25 12.5 25C19.3182 25 25 22.4456 25 18.1882C25 14.7823 20.4545 13.0793 19.3182 10.5249C18.1818 7.97042 17.0455 5.41598 12.5 5.41598ZM13.6364 3.71303C13.6364 0.307111 18.1818 -0.544368 22.7273 0.307111C21.5909 3.71303 18.1818 5.41598 13.6364 3.71303Z"
-        fill={color}
-      />
-    </Svg>
-  );
-}
-
 export default function CaregiverScreen() {
   const { user } = useAuth();
   const { caregivers, completion } = useMemberSetup();
   const submissionInFlight = useRef(false);
-  const loading = completion.isPending;
+  // Keep the active submission visible until the auth redirect reaches Home.
+  const finishing = completion.isPending || completion.isSuccess;
   const hasSavedCaregiver = (caregivers.data?.length ?? 0) > 0;
   const circleLoaded = caregivers.data !== undefined && !caregivers.isError;
-  const canContinue = !!user && circleLoaded && !caregivers.isFetching && hasSavedCaregiver;
+  const canSubmit = !!user && circleLoaded && !caregivers.isFetching && !finishing;
+  const showForm = finishing ? completion.variables !== undefined : circleLoaded && !hasSavedCaregiver;
+  const showResume = !showForm && (finishing || (circleLoaded && hasSavedCaregiver));
+  const finishLabel = 'Finish setup';
+  const finishingLabel = 'Finishing setup…';
   const error = completion.error
     ? completion.error instanceof Error ? completion.error.message : 'Could not finish setup. Please try again.'
     : '';
 
   const handleNext = async (details?: CaregiverDetails) => {
-    if (!user || !circleLoaded || caregivers.isFetching || submissionInFlight.current) return;
+    if (!canSubmit || submissionInFlight.current) return;
     if (!details && !hasSavedCaregiver) return;
     submissionInFlight.current = true;
     try {
@@ -68,8 +60,7 @@ export default function CaregiverScreen() {
         >
           {/* ── Logo row ─────────────────────────────────────────────────── */}
           <View style={styles.logoRow}>
-            <PearMark size={22} color={colors.brand[600]} />
-            <Text style={styles.logoText}>pear tap</Text>
+            <Text style={styles.logoText}>PearTap</Text>
           </View>
 
           <View style={styles.sectionMeta}>
@@ -79,22 +70,21 @@ export default function CaregiverScreen() {
 
           {/* ── Heading ──────────────────────────────────────────────────── */}
           <View style={styles.headingBlock}>
-            <Text style={styles.headline}>{hasSavedCaregiver ? 'Your circle is saved' : 'Your trusted person'}</Text>
-            <Text style={styles.subtitle}>
-              {hasSavedCaregiver
-                ? 'Your caregiver details are already saved. Finish setup to start using PearTap.'
-                : 'Who would you like to look out for you? Add their details below.'}
-            </Text>
+            <Text style={styles.headline}>Your trusted person</Text>
+            {showForm && (
+              <Text style={styles.subtitle}>Who would you like to look out for you? Add their details below.</Text>
+            )}
+            {showResume && <Text style={styles.subtitle}>Your caregiver details are saved.</Text>}
           </View>
 
-          {!circleLoaded && !caregivers.isError && (
+          {!finishing && !circleLoaded && !caregivers.isError && (
             <View style={styles.loadingState}>
               <ActivityIndicator color={colors.brand[600]} />
               <Text style={styles.subtitle}>Checking your setup…</Text>
             </View>
           )}
 
-          {caregivers.isError && (
+          {!finishing && caregivers.isError && (
             <View style={styles.errorBanner}>
               <Text style={styles.errorBannerText}>Could not load your saved caregivers.</Text>
               <TouchableOpacity
@@ -109,27 +99,14 @@ export default function CaregiverScreen() {
             </View>
           )}
 
-          {circleLoaded && hasSavedCaregiver && (
-            <View style={styles.form}>
-              {caregivers.data?.map(caregiver => (
-                <View key={caregiver.id} style={styles.savedCaregiver}>
-                  <Text style={styles.savedName}>{caregiver.name}</Text>
-                  <Text style={styles.subtitle}>{caregiver.email}</Text>
-                  <Text style={styles.subtitle}>
-                    {caregiver.status === 'accepted' ? 'Connected' : 'Invitation pending'}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          )}
-
           {/* ── Form ─────────────────────────────────────────────────────── */}
-          {circleLoaded && !hasSavedCaregiver && (
+          {showForm && (
             <CaregiverForm
               onSubmit={handleNext}
-              submitLabel="Finish setup"
-              submitting={loading}
-              disabled={!user || caregivers.isFetching}
+              submitLabel={finishLabel}
+              submittingLabel={finishingLabel}
+              submitting={finishing}
+              disabled={!canSubmit}
             />
           )}
 
@@ -143,17 +120,16 @@ export default function CaregiverScreen() {
           {/* ── Spacer ───────────────────────────────────────────────────── */}
           <View style={styles.spacer} />
 
-          {hasSavedCaregiver && (
+          {showResume && (
             <TouchableOpacity
-              style={[styles.btn, (!canContinue || loading) && styles.btnDisabled]}
+              style={[styles.btn, !canSubmit && styles.btnDisabled]}
               activeOpacity={0.88}
               onPress={() => { void handleNext(); }}
-              disabled={!canContinue || loading}
+              disabled={!canSubmit}
               accessibilityRole="button"
-              accessibilityLabel="Finish setup"
-              accessibilityState={{ disabled: !canContinue || loading, busy: loading }}
+              accessibilityState={{ disabled: !canSubmit, busy: finishing }}
             >
-              <Text style={styles.btnText}>{loading ? 'Finishing setup…' : 'Finish setup'}</Text>
+              <Text style={styles.btnText}>{finishing ? finishingLabel : finishLabel}</Text>
             </TouchableOpacity>
           )}
 
@@ -230,18 +206,7 @@ const styles = StyleSheet.create({
     lineHeight: fontSizes.sm * 1.6,
   },
 
-  // Form
-  form: {
-    gap: spacing[4],
-  },
   loadingState: { alignItems: 'center', gap: spacing[3], paddingVertical: spacing[5] },
-  savedCaregiver: {
-    gap: spacing[1],
-    padding: spacing[4],
-    borderRadius: radii.lg,
-    backgroundColor: colors.brand[50],
-  },
-  savedName: { fontSize: fontSizes.md, color: colors.brand[900], fontWeight: fontWeights.medium },
   retryButton: { minHeight: 44, justifyContent: 'center' },
   retryText: { color: colors.brand[700], fontWeight: fontWeights.bold },
 

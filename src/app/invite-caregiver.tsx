@@ -19,6 +19,14 @@ export default function InviteCaregiverScreen() {
   const count = caregivers.data?.length ?? 0;
   const atCapacity = countKnown && count >= ACCOUNT_LIMITS.caregivers;
 
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/contacts');
+    }
+  };
+
   const handleSubmit = async (details: CaregiverDetails) => {
     if (!user || !countKnown || caregivers.isFetching || atCapacity || userRole !== 'user') return;
     setError('');
@@ -34,13 +42,8 @@ export default function InviteCaregiverScreen() {
   return (
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <BackButton showArrow onPress={handleBack} style={styles.backButton} />
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <BackButton
-            label="Your circle"
-            onPress={() => router.replace('/(tabs)/contacts')}
-            accessibilityLabel="Back to circle"
-          />
-
           <Text style={styles.title}>Invite a caregiver</Text>
           <Text style={styles.subtitle}>Add someone you trust to your circle.</Text>
           <Text style={styles.allowance}>You can add up to {ACCOUNT_LIMITS.caregivers} caregivers.</Text>
@@ -92,6 +95,7 @@ export default function InviteCaregiverScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.white },
   flex: { flex: 1 },
+  backButton: { marginStart: spacing[4], marginTop: spacing[2] },
   content: { flexGrow: 1, paddingHorizontal: spacing[6], paddingTop: spacing[4], paddingBottom: spacing[8], gap: spacing[4] },
   title: { fontSize: 30, fontWeight: fontWeights.extrabold, color: colors.brand[900] },
   subtitle: { fontSize: fontSizes.md, color: colors.grey[500], lineHeight: 22 },
