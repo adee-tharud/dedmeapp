@@ -1,3 +1,4 @@
+import {Phone, Capture} from './device';
 import React from 'react';
 import {AbsoluteFill, Composition, Easing, Img, interpolate, registerRoot, staticFile, useCurrentFrame} from 'remotion';
 import {Audio} from '@remotion/media';
@@ -7,9 +8,9 @@ const DURATION = 30;
 const navy = '#122e59';
 const cobalt = '#135bd1';
 const ink = '#193859';
-const screenBlue = '#e2f1fb';
+
 const icon = staticFile('check-in-reel/app-icon.png');
-const still = (name) => staticFile('product-film/intro/' + name + '.png');
+
 const box = (left, top, width, height) => ({position: 'absolute', left, top, width, height});
 const ease = (t, a, b) => interpolate(t, [a, b], [0, 1], {
   extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.bezier(.2, .78, .22, 1),
@@ -51,105 +52,6 @@ function pose(t) {
   const [x, y, scale, tilt, turn, pitch] = previous.slice(1)
     .map((value, index) => value + amount * (next[index + 1] - value));
   return {x, y, scale, tilt, turn, pitch};
-}
-
-const phoneWidth = 274;
-const phoneHeight = 574;
-const corner = 43;
-const depth = 32;
-const halfDepth = depth / 2;
-
-const outline = [
-  [phoneWidth - corner, corner], [phoneWidth - corner, phoneHeight - corner],
-  [corner, phoneHeight - corner], [corner, corner],
-].flatMap(([x, y], quadrant) => Array.from({length: 7}, (_, step) => {
-  const angle = (-90 + quadrant * 90 + step * 15) * Math.PI / 180;
-  return [x + corner * Math.cos(angle), y + corner * Math.sin(angle)];
-}));
-
-function TitaniumRail() {
-  return outline.map(([x, y], i) => {
-    const [nextX, nextY] = outline[(i + 1) % outline.length];
-    const length = Math.hypot(nextX - x, nextY - y);
-    const angle = Math.atan2(nextY - y, nextX - x) * 180 / Math.PI;
-    const side = length > 300;
-    const seam = side ? 'linear-gradient(90deg,transparent 13%,#27292d9c 13.2%,#27292d9c 13.9%,transparent 14.1%,transparent 91%,#323439a6 91.2%,#323439a6 91.9%,transparent 92.1%),' : '';
-    return <div key={i} style={{
-      ...box((x + nextX - length) / 2 - .13, (y + nextY - depth) / 2, length + .26, depth + .3),
-      transform: `translateZ(-${halfDepth}px) rotateZ(${angle}deg) rotateX(-90deg)`,
-      background: seam + 'repeating-linear-gradient(0deg,#ffffff09 0 .35px,transparent .35px 1.1px), linear-gradient(0deg,#474647 0%,#868680 10%,#b4b0a5 32%,#bcb8ae 53%,#9d9b92 81%,#e0ddd4 92%,#63615c 100%)',
-      filter: i >= 14 ? 'brightness(.86)' : undefined,
-    }}/>;
-  });
-}
-
-function SideButton({side, top, height}) {
-  const left = side === 'left';
-  return <div style={{
-    ...box(left ? -10.5 : phoneWidth - 6.5, top, 17, height), borderRadius: 6,
-    transform: `translateZ(-${halfDepth}px) rotateY(${left ? -90 : 90}deg)`,
-    background: 'linear-gradient(90deg,#706f69,#cecbc0 24%,#b5b1a6 61%,#797973)',
-    border: '1px solid #63635d', boxSizing: 'border-box',
-    boxShadow: '0 0 0 1px #141c2755, inset 0 1px 1px #e9e5d8bb',
-  }}/>;
-}
-
-function Phone({children, x = 270, y = 589, scale = 1, tilt = 0, turn = 0, pitch = 0, opacity = 1}) {
-  const t = useCurrentFrame() / FPS;
-  const reflection = 14 + turn * .94 + pitch * .2 + Math.sin(t * 1.4) * 3;
-  return <div style={{...box(x - phoneWidth / 2, y - phoneHeight / 2, phoneWidth, phoneHeight), opacity}}>
-    <div style={{
-      ...box(0, 0, phoneWidth, phoneHeight), transformStyle: 'preserve-3d',
-      transform: `perspective(1280px) rotateZ(${tilt}deg) rotateX(${pitch}deg) rotateY(${turn}deg) scale(${scale})`,
-    }}>
-      <div style={{...box(0, 0, phoneWidth, phoneHeight), borderRadius: corner,
-        transform: `translateZ(-${depth}px)`, background: '#8a8880',
-        boxShadow: '3px 34px 41px #071d4263, 10px 14px 22px #09224749'}}/>
-      <TitaniumRail/>
-      <SideButton side="left" top={92} height={21}/>
-      <SideButton side="left" top={129} height={40}/>
-      <SideButton side="left" top={178} height={40}/>
-      <SideButton side="right" top={151} height={67}/>
-      <div style={{
-        ...box(0, 0, phoneWidth, phoneHeight), borderRadius: corner, transform: 'translateZ(.6px)',
-        background: 'linear-gradient(107deg,#777871 1%,#dedbd1 5%,#a4a196 14%,#d3cec1 40%,#82827b 72%,#bdb9ae 95%,#706e68)',
-        boxShadow: 'inset 1px 1px 1px #fff8e8ab, inset -1px -1px 2px #343731ba',
-      }}>
-        <div style={{...box(6, 4, 262, 566), borderRadius: 38, background: '#11151b',
-          boxShadow: '0 0 0 1px #d5d2c7a3, inset 0 0 0 1px #353a3f'}}>
-          <div style={{...box(11, 6, 240, 554), borderRadius: 30, overflow: 'hidden', background: screenBlue}}>
-            {children}
-            <div style={{...box(17, 7), color: '#1b2334', fontSize: 9, fontWeight: 700}}>9:41</div>
-            <div style={{...box(189, 10, 13, 7), display: 'flex', alignItems: 'end', gap: 1.2}}>
-              {[2, 3.5, 5, 6.5].map(height => <div key={height} style={{width: 2, height,
-                borderRadius: 1, background: '#1b2334'}}/>)}
-            </div>
-            <div style={{...box(205, 10, 12, 6), border: '1px solid #1b2334af',
-              borderRadius: 2, padding: 1, boxSizing: 'border-box'}}>
-              <div style={{width: 7, height: 2, background: '#1b2334', borderRadius: .5}}/>
-            </div>
-            <div style={{...box(86, 6, 68, 17), background: '#090b10', borderRadius: 12,
-              boxShadow: '0 0 0 1px #171c24aa'}}>
-              <div style={{...box(52, 6, 5, 5), borderRadius: '50%',
-                background: 'radial-gradient(circle at 40% 36%,#566599,#161d39 47%,#090b14 77%)'}}/>
-            </div>
-            <div style={{...box(83, 546, 74, 3), background: '#171b23c9', borderRadius: 3}}/>
-            <div style={{...box(0, 0, 240, 554), pointerEvents: 'none',
-              background: `linear-gradient(123deg,transparent ${reflection - 16}%,#fff4da16 ${reflection}%,#f2f8ff05 ${reflection + 14}%,transparent ${reflection + 23}%)`,
-              boxShadow: 'inset 2px 1px 2px #f5fcff42, inset -1px -1px 2px #0c1e2e31'}}/>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>;
-}
-
-function Capture({name}) {
-  return <>
-    <Img src={still(name)} style={{width: '100%', height: '100%', objectFit: 'fill', display: 'block'}}/>
-    <div style={{...box(0, 0, 240, 18), background: '#e5f3fd'}}/>
-    <div style={{...box(0, 533, 240, 21), background: name === 'recipient' ? '#e5f3fd' : '#fdfdfd'}}/>
-  </>;
 }
 
 function Heading({lines, t, start = 0, dark = false}) {

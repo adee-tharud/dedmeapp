@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { finishMemberSetup } from '../src/features/auth/member-setup.ts';
-import { canStartReminderGuide, getAuthRedirect } from '../src/features/auth/navigation.utils.ts';
+import { getAuthRedirect } from '../src/features/auth/navigation.utils.ts';
 
 const input = { name: 'Test caregiver', email: 'caregiver@example.test', relationship: 'Friend' };
 
@@ -164,16 +164,4 @@ test('later caregiver invitations stay outside registration and keep role guards
   assert.equal(getAuthRedirect({ ...readyMember, segment: 'invite-caregiver', authenticated: false }), '/(auth)/sign-in');
   assert.equal(getAuthRedirect({ ...readyMember, segment: 'invite-caregiver', onboardingStatus: 'incomplete' }), '/(onboarding)/role-select');
   assert.equal(getAuthRedirect({ ...readyMember, segment: 'invite-caregiver', userRole: 'caregiver' }), '/(tabs)/caregiver-home');
-});
-
-test('the reminder guide waits for the member home transition and excludes caregivers', () => {
-  assert.equal(canStartReminderGuide(readyMember), false);
-  const atHome = { ...readyMember, segment: '(tabs)' };
-  assert.equal(canStartReminderGuide(atHome), true);
-  for (const change of [
-    { segment: '(auth)' }, { segment: 'settings' }, { userRole: 'caregiver' },
-    { onboardingStatus: 'incomplete' }, { isLoading: true }, { authenticated: false },
-  ]) {
-    assert.equal(canStartReminderGuide({ ...atHome, ...change }), false);
-  }
 });

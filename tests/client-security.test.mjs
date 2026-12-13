@@ -95,6 +95,11 @@ test('signup screen resumes a matching email and carries the edited name without
   'expo-router': { router: { push: value => { route = value; } }, useFocusEffect() {} },
   'react-native-safe-area-context': {}, 'react-native-svg': {}, '../../components/ui/Input': {},
   '../../theme/tokens': { colors: { brand: values, grey: values }, fontSizes: values, fontWeights: values, radii: values, spacing: values },
+  '@/features/auth/AuthLegalNotice': { AuthLegalNotice: () => null },
+  '@/features/auth/useTurnstile': { useTurnstile: () => ({
+   requestCaptchaToken: async () => assert.fail('A resumed signup should go directly to email verification'),
+   turnstileChallenge: null,
+  }) },
   '@/features/auth': {
    ...schema, useAuth: () => ({}), getPendingSignup: async email => email === original.email ? original : null,
    savePendingSignup: async value => { saved = value; },
@@ -123,6 +128,35 @@ test('signup screen resumes a matching email and carries the edited name without
  assert.equal(route.pathname, '/(auth)/verify-otp');
  assert.equal(route.params.userId, original.userId);
  assert.equal(route.params.resumed, '1');
+});
+
+test('Turnstile tokens travel only with the Supabase auth request that uses them', async () => {
+ const requests = [];
+ const record = method => async payload => {
+  requests.push([method, payload]);
+  return { data: {}, error: null };
+ };
+ const auth = await moduleAt('src/features/auth/auth.service.ts', {
+  '@/lib/supabase': { supabase: { auth: {
+   signInWithPassword: record('signIn'), signUp: record('signUp'), resend: record('resend'),
+  } } },
+  './session.service': { getPendingSignup: async () => null },
+  './profile.service': {},
+  '@/features/notifications': {},
+  '@/features/messages/messages.draft.store': {},
+  '@/lib/queryClient': {},
+ });
+ const email = 'member@example.test', password = 'secret-password';
+ await auth.signIn({ email, password, captchaToken: 'login-token' });
+ await auth.signUp({ name: ' Member ', email, password, captchaToken: 'signup-token' });
+ await auth.resendOtp(email, 'resend-token');
+ await auth.signIn({ email, password });
+ assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
+  ['signIn', { email, password, options: { captchaToken: 'login-token' } }],
+  ['signUp', { email, password, options: { data: { name: 'Member' }, captchaToken: 'signup-token' } }],
+  ['resend', { type: 'signup', email, options: { captchaToken: 'resend-token' } }],
+  ['signIn', { email, password }],
+ ]);
 });
 
 test('the invite screen recovers from the wrong email and retries the same code under the new account', async () => {

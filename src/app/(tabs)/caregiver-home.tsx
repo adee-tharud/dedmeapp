@@ -26,11 +26,12 @@ import {
   Pressable,
   ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
+import { BottomSheetPanel } from '@/components/ui/BottomSheetPanel';
 import { avatarInitial } from '@/utils';
 import { useAuth } from '@/features/auth';
 import { useCaregiverWatch, useAcceptCaregiverInvite } from '@/features/contacts';
@@ -58,8 +59,6 @@ function avatarColors(index: number) {
 
 // ── Add Invite Code Bottom Sheet ──────────────────────────────────────────────
 
-// ── Sheet component (unchanged) ————————————————————————————————————————
-
 function AddInviteSheet({
   visible,
   onClose,
@@ -73,7 +72,6 @@ function AddInviteSheet({
   isPending: boolean;
   submitError: string;
 }) {
-  const insets = useSafeAreaInsets();
   const [token, setToken]     = useState('');
   const [backdropOpacity]     = useState(() => new Animated.Value(0));
 
@@ -118,33 +116,12 @@ function AddInviteSheet({
         style={styles.sheetKav}
         pointerEvents="box-none"
       >
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing[4] }]}>
-          {/* Handle */}
-          <View style={styles.sheetHandle} />
-
-          {/* Header row */}
-          <View style={styles.sheetHeader}>
-            <View style={styles.sheetIconWrap}>
-              <Ionicons name="key-outline" size={22} color={colors.caregiver[700]} />
-            </View>
-            <View style={styles.sheetHeaderText}>
-              <Text style={styles.sheetTitle}>Add a person to watch</Text>
-              <Text style={styles.sheetSubtitle}>
-                Enter the invite code from their email to link your account.
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={styles.sheetCloseBtn}
-              onPress={handleClose}
-              accessibilityLabel="Close"
-            >
-              <Ionicons name="close" size={20} color={colors.grey[500]} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Divider */}
-          <View style={styles.sheetDivider} />
-
+        <BottomSheetPanel
+          title="Add a person to watch"
+          subtitle="Enter the invite code from their email to link your account."
+          icon="key-outline"
+          onClose={handleClose}
+        >
           {/* Input group */}
           <View style={styles.sheetBody}>
             <Input
@@ -191,7 +168,7 @@ function AddInviteSheet({
               </Text>
             </View>
           </View>
-        </View>
+        </BottomSheetPanel>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -521,47 +498,6 @@ const styles = StyleSheet.create({
   },
   sheetKav: {
     flex: 1, justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: colors.white,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingTop: spacing[3],
-    shadowColor: colors.black,
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.1, shadowRadius: 20, elevation: 20,
-  },
-  sheetHandle: {
-    width: 40, height: 4, borderRadius: 2,
-    backgroundColor: colors.grey[300],
-    alignSelf: 'center',
-    marginBottom: spacing[4],
-  },
-  sheetHeader: {
-    flexDirection: 'row', alignItems: 'flex-start', gap: spacing[3],
-    paddingHorizontal: spacing[5],
-    marginBottom: spacing[3],
-  },
-  sheetIconWrap: {
-    width: 44, height: 44, borderRadius: radii.lg,
-    backgroundColor: colors.caregiver[50],
-    alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-  },
-  sheetHeaderText: { flex: 1, gap: 3 },
-  sheetTitle: {
-    fontSize: fontSizes.lg, fontWeight: fontWeights.bold, color: colors.brand[900],
-  },
-  sheetSubtitle: {
-    fontSize: fontSizes.sm, color: colors.grey[500], lineHeight: fontSizes.sm * 1.4,
-  },
-  sheetCloseBtn: {
-    width: 32, height: 32, borderRadius: radii.full,
-    backgroundColor: colors.grey[100],
-    alignItems: 'center', justifyContent: 'center',
-  },
-  sheetDivider: {
-    height: 1, backgroundColor: colors.grey[100],
-    marginHorizontal: spacing[5], marginBottom: spacing[4],
   },
   sheetBody: {
     paddingHorizontal: spacing[5],
