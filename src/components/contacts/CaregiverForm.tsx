@@ -16,12 +16,13 @@ const RELATIONSHIPS = ['Partner', 'Parent', 'Sibling', 'Sister', 'Brother', 'Fri
 interface CaregiverFormProps {
   onSubmit: (details: CaregiverDetails) => Promise<void>;
   submitLabel: string;
+  submittingLabel?: string;
   submitting: boolean;
   disabled?: boolean;
 }
 
 /** Shared by first-time setup and later invitations; the caller owns the save action. */
-export function CaregiverForm({ onSubmit, submitLabel, submitting, disabled = false }: CaregiverFormProps) {
+export function CaregiverForm({ onSubmit, submitLabel, submittingLabel, submitting, disabled = false }: CaregiverFormProps) {
   const inFlight = useRef(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -30,6 +31,7 @@ export function CaregiverForm({ onSubmit, submitLabel, submitting, disabled = fa
   const [showRelationships, setShowRelationships] = useState(false);
   const ready = !disabled && !submitting && name.trim().length > 0
     && email.trim().length > 0 && relationship.length > 0;
+  const buttonLabel = submitting ? submittingLabel : submitLabel;
 
   const handleSubmit = async () => {
     if (!ready || inFlight.current) return;
@@ -115,10 +117,10 @@ export function CaregiverForm({ onSubmit, submitLabel, submitting, disabled = fa
         onPress={() => { void handleSubmit(); }}
         disabled={!ready}
         accessibilityRole="button"
-        accessibilityLabel={submitLabel}
+        accessibilityLabel={buttonLabel ?? submitLabel}
         accessibilityState={{ disabled: !ready, busy: submitting }}
       >
-        {submitting ? <ActivityIndicator color={colors.white} /> : <Text style={styles.buttonText}>{submitLabel}</Text>}
+        {buttonLabel ? <Text style={styles.buttonText}>{buttonLabel}</Text> : <ActivityIndicator color={colors.white} />}
       </TouchableOpacity>
     </View>
   );

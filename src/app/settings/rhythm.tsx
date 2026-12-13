@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,9 +11,8 @@ import {
 } from 'react-native';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { TourTarget, useTourGuide } from '@wrack/react-native-tour-guide';
 import { Button } from '@/components/ui/Button';
 import { BackButton } from '@/components/common';
 import { useAuth, useProfile } from '@/features/auth';
@@ -23,20 +22,16 @@ import {
   formatReminderTime,
   reminderTimeToDate,
 } from '@/features/settings/reminder-time.utils';
-import { markReminderGuideSeen } from '@/features/settings/settings-guide.service';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 
 export default function CheckInRhythmScreen() {
-  const { tour, welcome } = useLocalSearchParams<{ tour?: string; welcome?: string }>();
   const { user } = useAuth();
   const { data: profile, isLoading: profileLoading } = useProfile();
   const updateSettingsMutation = useUpdateSettings(user?.id ?? '');
-  const { startTour } = useTourGuide();
   const userId = user?.id ?? '';
 
   const [pickerVisible, setPickerVisible] = useState(false);
   const [selectedTime, setSelectedTime] = useState<Date | null>(null);
-  const guideStarted = useRef(false);
 
   const reminderLabel = formatReminderTime(profile?.reminder_time);
   const pickerTime = selectedTime ?? reminderTimeToDate(profile?.reminder_time);
@@ -60,51 +55,6 @@ export default function CheckInRhythmScreen() {
     setSelectedTime(reminderTimeToDate(profile?.reminder_time));
     setPickerVisible(true);
   }, [profile?.reminder_time]);
-
-  const startReminderTour = useCallback(() => {
-    startTour(
-      [
-        {
-          id: 'reminder-time',
-          targetId: 'reminder-time-card',
-          title: 'Choose your check-in time',
-          description: `PearTap starts with a daily ${reminderLabel} reminder. Pick a time that fits your routine — you can change it any time in Settings.`,
-          tooltipPosition: 'auto',
-          spotlightPadding: 8,
-          spotlightBorderRadius: radii.xl,
-        },
-      ],
-      {
-        tourId: 'reminder-time-intro',
-        doneButtonText: 'Set my time',
-        skipButtonText: 'Keep default',
-        showStepCounter: false,
-        tooltipStyles: {
-          backgroundColor: colors.white,
-          borderRadius: radii.xl,
-          titleColor: colors.brand[900],
-          descriptionColor: colors.grey[600],
-          primaryButtonColor: colors.brand[600],
-          buttonTextColor: colors.white,
-          skipButtonColor: colors.brand[700],
-        },
-        spotlightStyles: { overlayColor: colors.brand[950], overlayOpacity: 0.7, enablePulse: true },
-        onTourEnd: completed => {
-          if (welcome === '1' && userId) {
-            void markReminderGuideSeen(userId);
-          }
-          if (completed) openTimePicker();
-        },
-      },
-    );
-  }, [openTimePicker, reminderLabel, startTour, userId, welcome]);
-
-  useEffect(() => {
-    if (tour !== '1' || guideStarted.current) return;
-    guideStarted.current = true;
-    const timer = setTimeout(startReminderTour, 450);
-    return () => clearTimeout(timer);
-  }, [startReminderTour, tour]);
 
   const picker = useMemo(
     () => (
@@ -150,43 +100,41 @@ export default function CheckInRhythmScreen() {
           </Text>
         </View>
 
-        <TourTarget id="reminder-time-card" style={styles.reminderTarget}>
-          <View style={styles.reminderCard}>
-            <View style={styles.reminderHeader}>
-              <View style={styles.reminderTitleRow}>
-                <View style={styles.reminderIcon}>
-                  <Ionicons name="time-outline" size={19} color={colors.brand[700]} />
-                </View>
-                <Text style={styles.reminderLabel}>Daily check-in</Text>
+        <View style={styles.reminderCard}>
+          <View style={styles.reminderHeader}>
+            <View style={styles.reminderTitleRow}>
+              <View style={styles.reminderIcon}>
+                <Ionicons name="time-outline" size={19} color={colors.brand[700]} />
               </View>
-              {profileLoading ? (
-                <ActivityIndicator size="small" color={colors.brand[600]} />
-              ) : (
-                <Text style={styles.currentReminder}>Current reminder: {reminderLabel}</Text>
-              )}
+              <Text style={styles.reminderLabel}>Daily check-in</Text>
             </View>
-
-            {Platform.OS === 'ios' ? (
-              <View style={styles.inlinePicker}>{picker}</View>
+            {profileLoading ? (
+              <ActivityIndicator size="small" color={colors.brand[600]} />
             ) : (
-              <TouchableOpacity
-                style={styles.androidPicker}
-                activeOpacity={0.8}
-                onPress={openTimePicker}
-                accessibilityRole="button"
-                accessibilityLabel={`Change daily check-in reminder. Currently ${reminderLabel}`}
-              >
-                <Text style={styles.androidPickerTime}>{formatReminderTime(dateToReminderTime(pickerTime))}</Text>
-                <Text style={styles.androidPickerHint}>Tap to choose a new time</Text>
-              </TouchableOpacity>
+              <Text style={styles.currentReminder}>Current reminder: {reminderLabel}</Text>
             )}
-
-            <View style={styles.timezoneRow}>
-              <Ionicons name="globe-outline" size={14} color={colors.grey[500]} />
-              <Text style={styles.timezoneText}>Uses your current time zone</Text>
-            </View>
           </View>
-        </TourTarget>
+
+          {Platform.OS === 'ios' ? (
+            <View style={styles.inlinePicker}>{picker}</View>
+          ) : (
+            <TouchableOpacity
+              style={styles.androidPicker}
+              activeOpacity={0.8}
+              onPress={openTimePicker}
+              accessibilityRole="button"
+              accessibilityLabel={`Change daily check-in reminder. Currently ${reminderLabel}`}
+            >
+              <Text style={styles.androidPickerTime}>{formatReminderTime(dateToReminderTime(pickerTime))}</Text>
+              <Text style={styles.androidPickerHint}>Tap to choose a new time</Text>
+            </TouchableOpacity>
+          )}
+
+          <View style={styles.timezoneRow}>
+            <Ionicons name="globe-outline" size={14} color={colors.grey[500]} />
+            <Text style={styles.timezoneText}>Uses your current time zone</Text>
+          </View>
+        </View>
 
         <View style={styles.note}>
           <Ionicons name="information-circle-outline" size={19} color={colors.brand[700]} />
@@ -228,7 +176,6 @@ const styles = StyleSheet.create({
   eyebrow: { fontSize: 10, fontWeight: fontWeights.extrabold, letterSpacing: 0.7, color: colors.brand[700] },
   title: { fontSize: 28, lineHeight: 36, fontWeight: fontWeights.extrabold, color: colors.brand[900], letterSpacing: -0.4 },
   subtitle: { fontSize: fontSizes.sm, lineHeight: 21, color: colors.grey[500] },
-  reminderTarget: { borderRadius: radii['2xl'] },
   reminderCard: {
     backgroundColor: colors.white,
     borderRadius: radii['2xl'],

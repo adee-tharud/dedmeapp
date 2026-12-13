@@ -8,7 +8,7 @@ const cues = [
   {startMs: 1910, endMs: 2950, text: 'is my business.'},
 ];
 
-function GardenBackground({time}) {
+export function GardenBackground({time}) {
   return <>
     <rect width="540" height="960" fill="#d8e8d6" />
     <circle cx="426" cy="169" r="57" fill="#f7df98" />
@@ -30,7 +30,7 @@ function GardenBackground({time}) {
   </>;
 }
 
-function FlowerBorder({time}) {
+export function FlowerBorder({time}) {
   return <>
     <path d="M0 703q67-51 145 13 65-34 145 79 87-59 250-31v196H0Z" fill="#5b8865" />
     <path d="M0 797q64-47 131 20 61-39 143 56 143-69 266-17v104H0Z" fill="#3e715d" />

@@ -5,8 +5,9 @@
  * credentials") instead of always navigating forward on submit.
  * Security Guide §7: validate email with Zod, not .length > 0.
  */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   Image,
@@ -19,7 +20,6 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
 import { Input } from '../../components/ui/Input';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 import {
@@ -30,22 +30,12 @@ import {
   useAuth,
   setHasRegistered,
 } from '@/features/auth';
+import { AuthLegalNotice } from '@/features/auth/AuthLegalNotice';
+import { useTurnstile } from '@/features/auth/useTurnstile';
 
 const { width } = Dimensions.get('window');
 const IMAGE_W = width - spacing[6] * 2;
 const IMAGE_H = IMAGE_W * (200 / 390); // shorter crop for sign-in
-
-// ── Pear Mark icon ────────────────────────────────────────────────────────────
-function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 25 25" fill="none">
-      <Path
-        d="M12.5 5.41598C7.95455 5.41598 6.81818 7.97042 5.68182 10.5249C4.54545 13.0793 0 14.7823 0 18.1882C0 22.4456 5.68182 25 12.5 25C19.3182 25 25 22.4456 25 18.1882C25 14.7823 20.4545 13.0793 19.3182 10.5249C18.1818 7.97042 17.0455 5.41598 12.5 5.41598ZM13.6364 3.71303C13.6364 0.307111 18.1818 -0.544368 22.7273 0.307111C21.5909 3.71303 18.1818 5.41598 13.6364 3.71303Z"
-        fill={color}
-      />
-    </Svg>
-  );
-}
 
 export default function SignInScreen() {
   const { session, pendingCaregiverInvite } = useAuth();
@@ -54,11 +44,15 @@ export default function SignInScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [error, setError] = useState('');
+  const requestInFlight = useRef(false);
+  const { requestCaptchaToken, turnstileChallenge } = useTurnstile();
 
   const parseResult = signInSchema.safeParse({ email, password });
-  const isFormValid = parseResult.success;
+  const isSignInDisabled = !parseResult.success || isLoading || isResettingPassword;
+  const signInLabel = isLoading ? 'Signing in…' : 'Sign in';
 
   const handleSignIn = async () => {
+    if (requestInFlight.current) return;
     setError('');
 
     const result = signInSchema.safeParse({ email, password });
@@ -67,9 +61,11 @@ export default function SignInScreen() {
       return;
     }
 
+    requestInFlight.current = true;
     setIsLoading(true);
     try {
-      await signIn(result.data);
+      const captchaToken = await requestCaptchaToken();
+      await signIn({ ...result.data, captchaToken });
       await setHasRegistered(true);
       if (!pendingCaregiverInvite) router.replace('/(tabs)');
     } catch (err: unknown) {
@@ -79,11 +75,13 @@ export default function SignInScreen() {
         setError('Something went wrong. Please try again.');
       }
     } finally {
+      requestInFlight.current = false;
       setIsLoading(false);
     }
   };
 
   const handleForgotPassword = async () => {
+    if (requestInFlight.current) return;
     setError('');
     const result = passwordResetRequestSchema.safeParse({ email });
     if (!result.success) {
@@ -91,6 +89,7 @@ export default function SignInScreen() {
       return;
     }
 
+    requestInFlight.current = true;
     setIsResettingPassword(true);
     try {
       await requestPasswordReset(result.data);
@@ -101,6 +100,7 @@ export default function SignInScreen() {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not start password reset. Please try again.');
     } finally {
+      requestInFlight.current = false;
       setIsResettingPassword(false);
     }
   };
@@ -111,6 +111,7 @@ export default function SignInScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
+      {turnstileChallenge}
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.kav}
@@ -122,8 +123,7 @@ export default function SignInScreen() {
         >
           {/* ── Logo row ─────────────────────────────────────────────────── */}
           <View style={styles.logoRow}>
-            <PearMark size={22} color={colors.brand[600]} />
-            <Text style={styles.logoText}>pear tap</Text>
+            <Text style={styles.logoText}>PearTap</Text>
           </View>
 
           {/* ── Hero image ───────────────────────────────────────────────── */}
@@ -173,7 +173,7 @@ export default function SignInScreen() {
               onPress={handleForgotPassword}
               style={styles.forgotRow}
               accessibilityLabel="Forgot password"
-              disabled={isResettingPassword}
+              disabled={isResettingPassword || isLoading}
             >
               <Text style={styles.forgotText}>
                 {isResettingPassword ? 'Sending code...' : 'Forgot password?'}
@@ -190,21 +190,23 @@ export default function SignInScreen() {
 
           {/* ── Sign in button ───────────────────────────────────────────── */}
           <TouchableOpacity
-            style={[styles.btn, (!isFormValid || isLoading) && styles.btnDisabled]}
+            style={[styles.btn, isSignInDisabled && styles.btnDisabled]}
             activeOpacity={0.88}
             onPress={handleSignIn}
-            disabled={!isFormValid || isLoading}
+            disabled={isSignInDisabled}
             accessibilityRole="button"
-            accessibilityLabel="Sign in"
+            accessibilityLabel={signInLabel}
+            accessibilityState={{ busy: isLoading, disabled: isSignInDisabled }}
           >
-            <Text style={styles.btnText}>
-              {isLoading ? 'Signing in…' : 'Sign in'}
-            </Text>
+            {isLoading && <ActivityIndicator size="small" color={colors.white} aria-hidden />}
+            <Text style={styles.btnText}>{signInLabel}</Text>
           </TouchableOpacity>
+
+          <AuthLegalNotice />
 
           {/* ── Footer ───────────────────────────────────────────────────── */}
           <Text style={styles.footNote}>
-            New to pear tap?{' '}
+            New to PearTap?{' '}
             <Text
               style={styles.footNoteLink}
               onPress={() => router.replace('/(auth)/')}
@@ -313,6 +315,8 @@ const styles = StyleSheet.create({
 
   // Button
   btn: {
+    flexDirection: 'row',
+    gap: spacing[2],
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.brand[600],

@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import Svg, { Path, type SvgProps } from 'react-native-svg';
+import type { SvgProps } from 'react-native-svg';
 import OneTapHero from '../../../assets/screenphotoone.svg';
 import SilentProtectionHero from '../../../assets/screenphototwo.svg';
 import GentleGraceHero from '../../../assets/screenphotothree.svg';
@@ -37,7 +37,7 @@ const STORIES: Record<FeatureWalkthroughStep, {
     Hero: OneTapHero,
     eyebrow: 'ONE TAP A DAY',
     title: 'A small tap.\nThen, on with your day.',
-    description: 'Open pear tap and tap “I’m okay.” That’s your daily check-in, done in a moment, at a time that works for you.',
+    description: 'Open PearTap and tap “I’m okay.” That’s your daily check-in, done in a moment, at a time that works for you.',
     footer: 'You choose your daily check-in time.',
     nextLabel: 'Next',
   },
@@ -45,7 +45,7 @@ const STORIES: Record<FeatureWalkthroughStep, {
     Hero: SilentProtectionHero,
     eyebrow: 'SILENT PROTECTION',
     title: 'Quiet by default.\nPrivate by design.',
-    description: 'When you check in, pear tap stays quiet. No routine alerts or check-in messages are sent to your circle. Your day is yours.',
+    description: 'When you check in, PearTap stays quiet. No routine alerts or check-in messages are sent to your circle. Your day is yours.',
     footer: 'Reassurance doesn’t have to interrupt.',
     nextLabel: 'Next',
   },
@@ -61,7 +61,7 @@ const STORIES: Record<FeatureWalkthroughStep, {
     Hero: TrustedCircleHero,
     eyebrow: 'TRUSTED CIRCLE ALERT',
     title: 'Your people,\nonly when needed.',
-    description: 'If your grace period ends with no response, pear tap alerts the loved ones or caregivers you choose, so they can reach out and help.',
+    description: 'If your grace period ends with no response, PearTap alerts the loved ones or caregivers you choose, so they can reach out and help.',
     footer: 'You decide who’s in your trusted circle.',
     nextLabel: 'Next',
   },
@@ -70,21 +70,10 @@ const STORIES: Record<FeatureWalkthroughStep, {
     eyebrow: 'SECURE VAULT DELIVERY',
     title: 'Private notes.\nShared with purpose.',
     description: 'Your vault is end-to-end encrypted on your device. Notes and vital information go to chosen recipients only if the full escalation plan triggers.',
-    footer: 'pear tap doesn’t replace emergency services. In an emergency, call your local emergency number.',
+    footer: 'PearTap doesn’t replace emergency services. In an emergency, call your local emergency number.',
     nextLabel: 'Get started',
   },
 };
-
-function PearMark() {
-  return (
-    <Svg width={23} height={23} viewBox="0 0 25 25" fill="none">
-      <Path
-        d="M12.5 5.41598C7.95455 5.41598 6.81818 7.97042 5.68182 10.5249C4.54545 13.0793 0 14.7823 0 18.1882C0 22.4456 5.68182 25 12.5 25C19.3182 25 25 22.4456 25 18.1882C25 14.7823 20.4545 13.0793 19.3182 10.5249C18.1818 7.97042 17.0455 5.41598 12.5 5.41598ZM13.6364 3.71303C13.6364 0.307111 18.1818 -0.544368 22.7273 0.307111C21.5909 3.71303 18.1818 5.41598 13.6364 3.71303Z"
-        fill={colors.brand[600]}
-      />
-    </Svg>
-  );
-}
 
 export function FeatureWalkthrough({ step, variant = 'onboarding', onBack, onNext, onSkip }: FeatureWalkthroughProps) {
   const story = STORIES[step];
@@ -95,9 +84,8 @@ export function FeatureWalkthrough({ step, variant = 'onboarding', onBack, onNex
     <View style={styles.screen}>
       <View style={styles.header}>
         {isOnboarding && onBack && <BackButton onPress={onBack} style={styles.backButton} />}
-        <View style={styles.brand} accessibilityLabel="pear tap">
-          <PearMark />
-          <Text style={styles.brandText}>pear tap</Text>
+        <View style={styles.brand} accessibilityLabel="PearTap">
+          <Text style={styles.brandText}>PearTap</Text>
         </View>
         {isOnboarding && (
           <TouchableOpacity onPress={onSkip} style={styles.skipButton} accessibilityRole="button" accessibilityLabel="Skip introduction">

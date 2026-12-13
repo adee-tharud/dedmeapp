@@ -18,22 +18,11 @@ import {
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
 import { Input } from '../../components/ui/Input';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 import { getPendingSignup, savePendingSignup, signUpSchema, signUp, useAuth } from '@/features/auth';
-
-// ── Pear Mark icon ────────────────────────────────────────────────────────────
-function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 25 25" fill="none">
-      <Path
-        d="M12.5 5.41598C7.95455 5.41598 6.81818 7.97042 5.68182 10.5249C4.54545 13.0793 0 14.7823 0 18.1882C0 22.4456 5.68182 25 12.5 25C19.3182 25 25 22.4456 25 18.1882C25 14.7823 20.4545 13.0793 19.3182 10.5249C18.1818 7.97042 17.0455 5.41598 12.5 5.41598ZM13.6364 3.71303C13.6364 0.307111 18.1818 -0.544368 22.7273 0.307111C21.5909 3.71303 18.1818 5.41598 13.6364 3.71303Z"
-        fill={color}
-      />
-    </Svg>
-  );
-}
+import { AuthLegalNotice } from '@/features/auth/AuthLegalNotice';
+import { useTurnstile } from '@/features/auth/useTurnstile';
 
 export default function SignUpScreen() {
   const { session } = useAuth();
@@ -44,6 +33,7 @@ export default function SignUpScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const [pendingEmail, setPendingEmail] = useState<string>();
   const submission = useRef<'idle' | 'creating' | 'openingOtp'>('idle');
+  const { requestCaptchaToken, turnstileChallenge } = useTurnstile();
   const normalizedEmail = email.trim().toLowerCase();
   const isResuming = pendingEmail === normalizedEmail;
 
@@ -89,7 +79,8 @@ export default function SignUpScreen() {
       } else {
         const result = signUpSchema.safeParse({ name, email, password });
         if (!result.success) throw new Error(result.error.issues[0].message);
-        userId = (await signUp(result.data)).user?.id;
+        const captchaToken = await requestCaptchaToken();
+        userId = (await signUp({ ...result.data, captchaToken })).user?.id;
       }
       if (!userId) throw new Error('Account could not be created. Please try again.');
 
@@ -116,6 +107,7 @@ export default function SignUpScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
+      {turnstileChallenge}
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.kav}
@@ -127,8 +119,7 @@ export default function SignUpScreen() {
         >
           {/* ── Logo row ─────────────────────────────────────────────────── */}
           <View style={styles.logoRow}>
-            <PearMark size={22} color={colors.brand[600]} />
-            <Text style={styles.logoText}>pear tap</Text>
+            <Text style={styles.logoText}>PearTap</Text>
           </View>
 
           <View style={styles.sectionMeta}>
@@ -210,6 +201,8 @@ export default function SignUpScreen() {
                 : (isLoading ? 'Creating account…' : 'Create account')}
             </Text>
           </TouchableOpacity>
+
+          <AuthLegalNotice />
 
           {/* ── Footer ───────────────────────────────────────────────────── */}
           <Text style={styles.footNote}>

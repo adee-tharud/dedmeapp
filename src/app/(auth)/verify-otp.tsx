@@ -40,20 +40,9 @@ import {
   verifyPasswordResetOtp,
 } from '@/features/auth';
 import { resendSecondsLeft, signupCodeHasExpired, SIGNUP_CODE_TTL_MS } from '@/features/auth/signup-verification';
+import { useTurnstile } from '@/features/auth/useTurnstile';
 
 const OTP_LENGTH = 6;
-
-// ── Pear Mark icon ────────────────────────────────────────────────────────────
-function PearMark({ size = 22, color = colors.brand[600] }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 25 25" fill="none">
-      <Path
-        d="M12.5 5.41598C7.95455 5.41598 6.81818 7.97042 5.68182 10.5249C4.54545 13.0793 0 14.7823 0 18.1882C0 22.4456 5.68182 25 12.5 25C19.3182 25 25 22.4456 25 18.1882C25 14.7823 20.4545 13.0793 19.3182 10.5249C18.1818 7.97042 17.0455 5.41598 12.5 5.41598ZM13.6364 3.71303C13.6364 0.307111 18.1818 -0.544368 22.7273 0.307111C21.5909 3.71303 18.1818 5.41598 13.6364 3.71303Z"
-        fill={color}
-      />
-    </Svg>
-  );
-}
 
 // ── Email illustration card ───────────────────────────────────────────────────
 function EmailIllustration() {
@@ -143,6 +132,7 @@ export default function VerifyOtpScreen() {
   const [requestedAt, setRequestedAt] = useState<number | null | undefined>(() => isSignup ? undefined : Date.now());
   const [now, setNow] = useState(Date.now);
   const requestInFlight = useRef(false);
+  const { requestCaptchaToken, turnstileChallenge } = useTurnstile();
   const secondsLeft = resendSecondsLeft(requestedAt ?? null, now);
   const waitingToResend = secondsLeft > 0;
   const codeExpired = isSignup && signupCodeHasExpired(requestedAt ?? null, now);
@@ -333,7 +323,8 @@ export default function VerifyOtpScreen() {
         await requestPasswordReset({ email });
         setRequestedAt(Date.now());
       } else {
-        setRequestedAt(await resendOtp(email));
+        const captchaToken = await requestCaptchaToken();
+        setRequestedAt(await resendOtp(email, captchaToken));
       }
       setNow(Date.now());
       setInfoMessage('A new code has been sent to your inbox.');
@@ -359,6 +350,7 @@ export default function VerifyOtpScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
+      {turnstileChallenge}
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.kav}
@@ -370,8 +362,7 @@ export default function VerifyOtpScreen() {
         >
           {/* ── Logo row ─────────────────────────────────────────────────── */}
           <View style={styles.logoRow}>
-            <PearMark size={22} color={colors.brand[600]} />
-            <Text style={styles.logoText}>pear tap</Text>
+            <Text style={styles.logoText}>PearTap</Text>
           </View>
 
           <View style={styles.sectionMeta}>
@@ -503,7 +494,7 @@ export default function VerifyOtpScreen() {
           <Text style={styles.footNote}>
             {isPasswordRecovery
               ? "Next, you'll set a new password."
-              : "Next, choose how you'll use pear tap."}
+              : "Next, choose how you'll use PearTap."}
           </Text>
 
         </ScrollView>

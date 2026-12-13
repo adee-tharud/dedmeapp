@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  Pressable,
 } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,18 +19,21 @@ import { useCaregivers, useResendCaregiverInvite, useCancelCaregiverInvite, useR
 import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
 import { avatarInitial } from '@/utils';
 import { Button } from '@/components/ui/Button';
+import { BottomSheetPanel, bottomSheetLayout } from '@/components/ui/BottomSheetPanel';
 
 const RESEND_COOLDOWN_MS = 60 * 1000;
+
+type CaregiverAction = { caregiverId: string; type: 'menu' | 'confirm' };
 
 // ── Link status config ───────────────────────────────────────────────────────
 function getLinkStatus(caregiver: { status: string; caregiver_user_id: string | null }) {
   if (caregiver.status === 'accepted' && caregiver.caregiver_user_id) {
-    return { bg: colors.surface.caregiver, text: colors.surface.caregiverText, label: 'APP LINKED', icon: 'phone-portrait-outline' as const };
+    return { bg: colors.surface.caregiver, text: colors.surface.caregiverText, label: 'App linked', icon: 'phone-portrait-outline' as const, linked: true };
   }
   if (caregiver.status === 'accepted') {
-    return { bg: colors.surface.warningSubtle, text: colors.surface.warningDark, label: 'UNLINKED', icon: 'person-outline' as const };
+    return { bg: colors.surface.warningSubtle, text: colors.surface.warningDark, label: 'Unlinked', icon: 'person-outline' as const, linked: false };
   }
-  return { bg: colors.surface.warningSubtle, text: colors.surface.warningDark, label: 'PENDING', icon: 'mail-outline' as const };
+  return { bg: colors.surface.warningSubtle, text: colors.surface.warningDark, label: 'Pending', icon: 'mail-outline' as const, linked: false };
 }
 
 function formatInviteDate(value: string | null): string | null {
@@ -76,7 +80,7 @@ export default function ContactsScreen() {
   const { user } = useAuth();
   const userId = user?.id ?? '';
   const [currentTime, setCurrentTime] = React.useState(() => Date.now());
-  const [removingCaregiverId, setRemovingCaregiverId] = React.useState<string | null>(null);
+  const [caregiverAction, setCaregiverAction] = React.useState<CaregiverAction | null>(null);
   const circleScroll = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   // ✅ Real data from Supabase via hook layer
@@ -87,9 +91,12 @@ export default function ContactsScreen() {
   const countKnown = !!user && caregivers !== undefined && !isLoading && !isError;
   const caregiverCount = caregivers?.length ?? 0;
   const atCapacity = countKnown && caregiverCount >= ACCOUNT_LIMITS.caregivers;
-  const removingCaregiver = caregivers?.find(caregiver => caregiver.id === removingCaregiverId);
+  const actionCaregiver = caregiverAction && caregivers?.find(
+    caregiver => caregiver.id === caregiverAction.caregiverId && caregiver.status !== 'pending',
+  );
+  const removingCaregiver = caregiverAction?.type === 'confirm' ? actionCaregiver : undefined;
   const isLastAcceptedCaregiver = !!removingCaregiver?.caregiver_user_id && !caregivers?.some(
-    caregiver => caregiver.id !== removingCaregiverId && caregiver.status === 'accepted' && !!caregiver.caregiver_user_id,
+    caregiver => caregiver.id !== removingCaregiver.id && caregiver.status === 'accepted' && !!caregiver.caregiver_user_id,
   );
   const hasPendingInvite = caregivers?.some(caregiver => caregiver.status === 'pending');
   const hasActiveResendCooldown = caregivers?.some(
@@ -111,6 +118,8 @@ export default function ContactsScreen() {
       [{ text: 'OK' }],
     );
   };
+
+  const closeCaregiverAction = () => setCaregiverAction(null);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -166,7 +175,57 @@ export default function ContactsScreen() {
             {caregivers!.map((caregiver, i) => {
               const ls = getLinkStatus(caregiver);
               const av = avatarColors(i);
-              const isPending = caregiver.status === 'pending';
+              const relationship = caregiver.relationship ?? 'Caregiver';
+              const acceptedDate = caregiver.accepted_at
+                ? new Date(caregiver.accepted_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                : null;
+              if (caregiver.status !== 'pending') {
+                const isRemoving = revokeMutation.isPending && revokeMutation.variables === caregiver.id;
+
+                return (
+                  <View key={caregiver.id} style={[styles.memberCard, styles.caregiverCard]}>
+                    <View style={styles.caregiverHeader}>
+                      <View style={[styles.avatar, styles.caregiverAvatar, { backgroundColor: av.bg }]}>
+                        <Text style={[styles.caregiverInitial, { color: av.text }]}>{avatarInitial(caregiver.name)}</Text>
+                        {ls.linked && <View style={styles.linkedDot} aria-hidden />}
+                      </View>
+                      <View style={styles.memberInfo}>
+                        <Text style={[styles.memberName, styles.caregiverName]} numberOfLines={2}>{caregiver.name}</Text>
+                        <View style={styles.relationshipChip}>
+                          <Text style={styles.relationshipText}>{relationship}</Text>
+                        </View>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.caregiverMenuButton}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Actions for ${caregiver.name}`}
+                        accessibilityState={{
+                          expanded: caregiverAction?.type === 'menu' && caregiverAction.caregiverId === caregiver.id,
+                          disabled: revokeMutation.isPending,
+                          busy: isRemoving,
+                        }}
+                        disabled={revokeMutation.isPending}
+                        onPress={() => setCaregiverAction({ caregiverId: caregiver.id, type: 'menu' })}
+                      >
+                        {isRemoving ? (
+                          <ActivityIndicator size="small" color={colors.brand[700]} />
+                        ) : (
+                          <Ionicons name="ellipsis-horizontal" size={18} color={colors.grey[600]} aria-hidden />
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                    <View style={styles.caregiverFooter}>
+                      <View style={styles.caregiverStatus}>
+                        <Ionicons name={ls.icon} size={14} color={ls.text} aria-hidden />
+                        <Text style={[styles.caregiverStatusText, { color: ls.text }]}>{ls.label}</Text>
+                      </View>
+                      {acceptedDate && <Text style={styles.caregiverLinkedDate}>Linked {acceptedDate}</Text>}
+                    </View>
+                  </View>
+                );
+              }
+
               const inviteTiming = getInviteTiming(
                 caregiver.last_invite_sent_at,
                 caregiver.invite_expires_at,
@@ -178,14 +237,10 @@ export default function ContactsScreen() {
               const isResending = resendMutation.isPending && resendMutation.variables === caregiver.id;
               const isCancelling = cancelMutation.isPending && cancelMutation.variables === caregiver.id;
               const isCoolingDown = resendCooldownSeconds > 0;
-              const acceptedDate = caregiver.accepted_at
-                ? new Date(caregiver.accepted_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-                : null;
 
               return (
                 <View key={caregiver.id} style={styles.memberCard}>
                   <View style={styles.memberRow}>
-                    {/* Avatar */}
                     <View style={[styles.avatar, { backgroundColor: av.bg }]}>
                       <Text style={[styles.avatarText, { color: av.text }]}>
                         {avatarInitial(caregiver.name)}
@@ -196,28 +251,17 @@ export default function ContactsScreen() {
                     <View style={styles.memberInfo}>
                       <Text
                         style={styles.memberName}
-                        numberOfLines={isPending ? 2 : 1}
+                        numberOfLines={2}
                         ellipsizeMode="tail"
                       >
                         {caregiver.name}
                       </Text>
                       <Text style={styles.memberRelation}>
-                        {caregiver.relationship ?? 'Caregiver'}
+                        {relationship}
                       </Text>
                       {/* Show linkage date if they have accepted */}
                       {acceptedDate && (
                         <Text style={styles.linkedDate}>Linked {acceptedDate}</Text>
-                      )}
-                      {!isPending && (
-                        <TouchableOpacity
-                          style={styles.resendBtn}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove ${caregiver.name} from your circle`}
-                          disabled={revokeMutation.isPending}
-                          onPress={() => setRemovingCaregiverId(caregiver.id)}
-                        >
-                          <Text style={styles.resendBtnText}>{revokeMutation.isPending && revokeMutation.variables === caregiver.id ? 'Removing…' : 'Remove caregiver'}</Text>
-                        </TouchableOpacity>
                       )}
                     </View>
 
@@ -228,71 +272,69 @@ export default function ContactsScreen() {
                     </View>
                   </View>
 
-                  {isPending && (
-                    <View style={styles.inviteFooter}>
-                      {inviteTiming && <Text style={styles.inviteTiming}>{inviteTiming}</Text>}
-                      <View style={styles.inviteActions}>
-                        <TouchableOpacity
-                          style={[
-                            styles.inviteAction,
-                            styles.resendInviteAction,
-                            (isResending || isCoolingDown || isCancelling) && styles.inviteActionDisabled,
-                          ]}
-                          activeOpacity={0.75}
-                          accessibilityRole="button"
-                          accessibilityLabel={isCoolingDown
-                            ? `Resend invitation to ${caregiver.name} available in ${resendCooldownSeconds} seconds`
-                            : `Resend invitation to ${caregiver.name}`}
-                          accessibilityHint="Resending replaces the previous invitation code."
-                          disabled={isResending || isCoolingDown || isCancelling}
-                          onPress={() => {
-                            resendMutation.mutate(caregiver.id, {
-                              onSuccess: () => {
-                                Alert.alert(
-                                  'Invitation Resent',
-                                  `A new invitation code has been sent to ${caregiver.email}. The previous code no longer works. This code is valid for 72 hours.`,
-                                );
-                              },
-                              onError: (err) => {
-                                Alert.alert('Could Not Resend Invite', err.message);
-                              },
-                            });
-                          }}
-                        >
-                          {isResending ? (
-                            <ActivityIndicator size="small" color={colors.brand[600]} />
-                          ) : (
-                            <Text style={styles.inviteActionText}>
-                              {isCoolingDown ? `Resend in ${resendCooldownSeconds}s` : 'Resend invite'}
-                            </Text>
-                          )}
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={[styles.inviteAction, isCancelling && styles.inviteActionDisabled]}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Cancel invitation to ${caregiver.name}`}
-                          accessibilityState={{ disabled: isCancelling || isResending }}
-                          disabled={isCancelling || isResending}
-                          onPress={() => Alert.alert(
-                            'Cancel invitation?',
-                            `Cancel the invitation to ${caregiver.name}? Their current code will stop working.`,
-                            [
-                              { text: 'Keep invitation', style: 'cancel' },
-                              { text: 'Cancel invitation', style: 'destructive', onPress: () => {
-                                cancelMutation.mutate(caregiver.id, {
-                                  onError: (err) => Alert.alert('Could not cancel invitation', err.message),
-                                });
-                              } },
-                            ],
-                          )}
-                        >
-                          {isCancelling ? <ActivityIndicator size="small" color={colors.surface.dangerText} /> : (
-                            <Text style={[styles.inviteActionText, styles.cancelInviteText]}>Cancel invite</Text>
-                          )}
-                        </TouchableOpacity>
-                      </View>
+                  <View style={styles.inviteFooter}>
+                    {inviteTiming && <Text style={styles.inviteTiming}>{inviteTiming}</Text>}
+                    <View style={styles.inviteActions}>
+                      <TouchableOpacity
+                        style={[
+                          styles.inviteAction,
+                          styles.resendInviteAction,
+                          (isResending || isCoolingDown || isCancelling) && styles.inviteActionDisabled,
+                        ]}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                        accessibilityLabel={isCoolingDown
+                          ? `Resend invitation to ${caregiver.name} available in ${resendCooldownSeconds} seconds`
+                          : `Resend invitation to ${caregiver.name}`}
+                        accessibilityHint="Resending replaces the previous invitation code."
+                        disabled={isResending || isCoolingDown || isCancelling}
+                        onPress={() => {
+                          resendMutation.mutate(caregiver.id, {
+                            onSuccess: () => {
+                              Alert.alert(
+                                'Invitation Resent',
+                                `A new invitation code has been sent to ${caregiver.email}. The previous code no longer works. This code is valid for 72 hours.`,
+                              );
+                            },
+                            onError: (err) => {
+                              Alert.alert('Could Not Resend Invite', err.message);
+                            },
+                          });
+                        }}
+                      >
+                        {isResending ? (
+                          <ActivityIndicator size="small" color={colors.brand[600]} />
+                        ) : (
+                          <Text style={styles.inviteActionText}>
+                            {isCoolingDown ? `Resend in ${resendCooldownSeconds}s` : 'Resend invite'}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.inviteAction, isCancelling && styles.inviteActionDisabled]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Cancel invitation to ${caregiver.name}`}
+                        accessibilityState={{ disabled: isCancelling || isResending }}
+                        disabled={isCancelling || isResending}
+                        onPress={() => Alert.alert(
+                          'Cancel invitation?',
+                          `Cancel the invitation to ${caregiver.name}? Their current code will stop working.`,
+                          [
+                            { text: 'Keep invitation', style: 'cancel' },
+                            { text: 'Cancel invitation', style: 'destructive', onPress: () => {
+                              cancelMutation.mutate(caregiver.id, {
+                                onError: (err) => Alert.alert('Could not cancel invitation', err.message),
+                              });
+                            } },
+                          ],
+                        )}
+                      >
+                        {isCancelling ? <ActivityIndicator size="small" color={colors.surface.dangerText} /> : (
+                          <Text style={[styles.inviteActionText, styles.cancelInviteText]}>Cancel invite</Text>
+                        )}
+                      </TouchableOpacity>
                     </View>
-                  )}
+                  </View>
                 </View>
               );
             })}
@@ -341,40 +383,61 @@ export default function ContactsScreen() {
           </View>
         </View>
       </ScrollView>
-      {removingCaregiver && (
-        <Modal transparent animationType="fade" visible onRequestClose={() => setRemovingCaregiverId(null)}>
-          <View style={styles.modalBackdrop}>
-            <View style={styles.modalCard} accessibilityViewIsModal>
-              <Text style={styles.modalTitle}>Remove {removingCaregiver.name}?</Text>
-              <Text style={styles.modalCopy}>
-                {isLastAcceptedCaregiver
-                  ? 'Removing your last connected caregiver pauses secret-message delivery. It can resume after a replacement accepts and gets a welfare check.'
-                  : 'This caregiver will lose access to your check-ins and future welfare requests. If they are your last connected caregiver, secret-message delivery will pause.'}
-                {' Removing a caregiver also resets your current safety cycle.'}
-              </Text>
-              {isLastAcceptedCaregiver && (!atCapacity || hasPendingInvite) && (
+      {actionCaregiver && (
+        <Modal transparent animationType="fade" visible statusBarTranslucent onRequestClose={closeCaregiverAction}>
+          {removingCaregiver ? (
+            <View style={styles.modalBackdrop}>
+              <View style={styles.modalCard} accessibilityViewIsModal>
+                <Text style={styles.modalTitle}>Remove {removingCaregiver.name}?</Text>
+                <Text style={styles.modalCopy}>
+                  {isLastAcceptedCaregiver
+                    ? 'Removing your last connected caregiver pauses secret-message delivery. It can resume after a replacement accepts and gets a welfare check.'
+                    : 'This caregiver will lose access to your check-ins and future welfare requests. If they are your last connected caregiver, secret-message delivery will pause.'}
+                  {' Removing a caregiver also resets your current safety cycle.'}
+                </Text>
+                {isLastAcceptedCaregiver && (!atCapacity || hasPendingInvite) && (
+                  <Button
+                    label={hasPendingInvite ? 'View pending invitation' : 'Invite a replacement'}
+                    onPress={() => {
+                      closeCaregiverAction();
+                      if (hasPendingInvite) circleScroll.current?.scrollToEnd();
+                      else router.push('/invite-caregiver');
+                    }}
+                  />
+                )}
                 <Button
-                  label={hasPendingInvite ? 'View pending invitation' : 'Invite a replacement'}
+                  label="Remove caregiver"
+                  variant="danger"
                   onPress={() => {
-                    setRemovingCaregiverId(null);
-                    if (hasPendingInvite) circleScroll.current?.scrollToEnd();
-                    else router.push('/invite-caregiver');
+                    closeCaregiverAction();
+                    revokeMutation.mutate(removingCaregiver.id, {
+                      onError: error => Alert.alert('Could not remove caregiver', error.message),
+                    });
                   }}
                 />
-              )}
-              <Button
-                label="Remove caregiver"
-                variant="danger"
-                onPress={() => {
-                  setRemovingCaregiverId(null);
-                  revokeMutation.mutate(removingCaregiver.id, {
-                    onError: error => Alert.alert('Could not remove caregiver', error.message),
-                  });
-                }}
-              />
-              <Button label="Keep caregiver" variant="ghost" onPress={() => setRemovingCaregiverId(null)} />
+                <Button label="Keep caregiver" variant="ghost" onPress={closeCaregiverAction} />
+              </View>
             </View>
-          </View>
+          ) : (
+            <View style={bottomSheetLayout.backdrop}>
+              <Pressable style={StyleSheet.absoluteFill} onPress={closeCaregiverAction} accessible={false} />
+              <BottomSheetPanel
+                title={actionCaregiver.name}
+                icon="person-outline"
+                onClose={closeCaregiverAction}
+              >
+                <View style={bottomSheetLayout.actions}>
+                  <Button
+                    label="Remove caregiver"
+                    variant="danger"
+                    leftIcon={<Ionicons name="trash-outline" size={18} color={colors.danger} aria-hidden />}
+                    onPress={() => setCaregiverAction({ caregiverId: actionCaregiver.id, type: 'confirm' })}
+                  />
+                  <Button label="Cancel" variant="ghost" onPress={closeCaregiverAction} />
+                </View>
+              </BottomSheetPanel>
+            </View>
+          )}
         </Modal>
       )}
     </SafeAreaView>
@@ -498,6 +561,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing[4],
   },
+  caregiverCard: { borderRadius: radii['2xl'], gap: spacing[4] },
+  caregiverHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[3],
+  },
   avatar: {
     width: 52,
     height: 52,
@@ -510,6 +579,19 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.xl,
     fontWeight: fontWeights.bold,
   },
+  caregiverAvatar: { width: 64, height: 64, borderRadius: radii.xl },
+  caregiverInitial: { fontSize: fontSizes['2xl'], fontWeight: fontWeights.extrabold },
+  linkedDot: {
+    position: 'absolute',
+    end: -2,
+    bottom: -2,
+    width: 18,
+    height: 18,
+    borderWidth: 2,
+    borderColor: colors.white,
+    borderRadius: radii.full,
+    backgroundColor: colors.surface.caregiverText,
+  },
   memberInfo: { flex: 1, minWidth: 0, gap: 4 },
   memberName: {
     fontSize: fontSizes.md,
@@ -519,6 +601,28 @@ const styles = StyleSheet.create({
   memberRelation: {
     fontSize: fontSizes.sm,
     color: colors.grey[500],
+  },
+  caregiverName: { fontSize: fontSizes.lg },
+  relationshipChip: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    borderRadius: radii.full,
+    backgroundColor: colors.brand[100],
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[1],
+  },
+  relationshipText: {
+    color: colors.brand[800],
+    fontSize: fontSizes.sm,
+    fontWeight: fontWeights.bold,
+  },
+  caregiverMenuButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.full,
+    backgroundColor: colors.grey[100],
   },
   inviteTiming: {
     fontSize: fontSizes.xs,
@@ -549,24 +653,33 @@ const styles = StyleSheet.create({
     color: colors.brand[700],
   },
   cancelInviteText: { color: colors.surface.dangerText },
-  resendBtn: {
+  caregiverFooter: {
+    borderTopWidth: 1,
+    borderTopColor: colors.grey[200],
+    paddingTop: spacing[4],
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'flex-start',
-    marginTop: 2,
-    backgroundColor: colors.brand[50],
-    borderRadius: radii.full,
-    borderWidth: 1,
-    borderColor: colors.brand[200],
-    paddingHorizontal: spacing[3],
-    minHeight: 44,
-    paddingVertical: spacing[2],
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: spacing[2],
   },
-  resendBtnText: {
-    textAlign: 'center',
-    fontSize: 11,
+  caregiverStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    flexShrink: 1,
+  },
+  caregiverStatusText: {
+    fontSize: fontSizes.sm,
     fontWeight: fontWeights.bold,
-    color: colors.brand[700],
+    flexShrink: 1,
+  },
+  caregiverLinkedDate: {
+    marginStart: 'auto',
+    flexShrink: 1,
+    color: colors.grey[600],
+    fontSize: fontSizes.sm,
+    fontWeight: fontWeights.medium,
   },
   statusBadge: {
     borderRadius: radii.full,
@@ -581,6 +694,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: fontWeights.bold,
     letterSpacing: 0.4,
+    textTransform: 'uppercase',
   },
 
   // Invite button

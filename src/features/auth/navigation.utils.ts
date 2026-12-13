@@ -44,9 +44,3 @@ export function getAuthRedirect(state: NavigationState) {
   if (!authenticated && welcomeRoute && hasRegistered) return '/(auth)/sign-in';
   return null;
 }
-
-/** Start the welcome guide only after the auth redirect has reached the tabs. */
-export function canStartReminderGuide(state: Omit<NavigationState, 'hasRegistered'>): boolean {
-  return !state.isLoading && state.authenticated && state.onboardingStatus === 'complete'
-    && state.userRole === 'user' && state.segment === '(tabs)';
-}
