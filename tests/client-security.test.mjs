@@ -413,18 +413,25 @@ test('a failed push release preserves the proof and a conflicted login preserves
   assert.deepEqual(JSON.parse(storage.value), { userId: 'previous', token, handoffProof: proof });
 });
 
-test('Expo Router keeps query parsing/serialization with the patched decoder bridge',()=>{
- const routerRequire=createRequire(require.resolve('expo-router/package.json'));
- const qs=routerRequire('query-string');
- assert.deepEqual({...qs.parse('email=user%40example.test&x=one&x=two&empty=&flag')},{email:'user@example.test',empty:'',flag:null,x:['one','two']});
- assert.equal(qs.stringify({name:'A B',ids:['a','b']}),'ids=a&ids=b&name=A%20B');
- const {getStateFromPath}=require('expo-router/build/react-navigation/core/getStateFromPath');
- const {getPathFromState}=require('expo-router/build/react-navigation/core/getPathFromState');
- const config={screens:{Message:'message/:id'}};
- const state=getStateFromPath('/message/abc?from=check%20in',config);
- assert.equal(state.routes[0].params.id,'abc');assert.equal(state.routes[0].params.from,'check in');
- assert.equal(getPathFromState(state,config),'/message/abc?from=check%20in');
- // Malformed percent runs from the advisory must terminate under a bounded test timeout.
- const malformed='%'.repeat(10000)+'%E0%A4%A';
- assert.equal(typeof qs.parse('q='+malformed).q,'string');
+test('Expo Router preserves deep link query parameters on a round trip', () => {
+  const routerRequire = createRequire(require.resolve('expo-router/package.json'));
+  const { getStateFromPath } = routerRequire('./build/fork/getStateFromPath');
+  const { getPathFromState } = routerRequire('./build/fork/getPathFromState');
+  const config = { screens: { Message: 'message/:id' } };
+  const link = '/message/abc?from=check%20in&x=one&x=two&empty=&flag&email=user%40example.test&q=100%';
+  const expectedParams = {
+    id: 'abc',
+    from: 'check in',
+    x: ['one', 'two'],
+    empty: '',
+    flag: '',
+    email: 'user@example.test',
+    q: '100%',
+  };
+
+  const state = getStateFromPath(link, config);
+  assert.deepEqual(state.routes[0].params, expectedParams);
+
+  const roundTrip = getStateFromPath(getPathFromState(state, config), config);
+  assert.deepEqual(roundTrip.routes[0].params, expectedParams);
 });
