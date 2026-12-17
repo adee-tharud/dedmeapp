@@ -85,7 +85,7 @@ Each monitored account can add up to **2 caregivers** and store up to **2 secret
 - **Backend & Auth:** [Supabase](https://supabase.com) (PostgreSQL, Row Level Security, Auth)
 - **State & Data Fetching:** TanStack React Query v5 & Zustand
 - **Cryptography:** TweetNaCl (XSalsa20-Poly1305 authenticated encryption) + Expo SecureStore
-- **Animations:** React Native Reanimated & Lottie
+- **Animations:** React Native Reanimated
 
 ---
 

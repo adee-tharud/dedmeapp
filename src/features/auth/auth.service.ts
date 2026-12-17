@@ -254,7 +254,7 @@ export async function getAuthUser() {
 }
 
 /** Permanently deletes only the server-verified current account after fresh reauthentication. */
-export async function deleteAccount(password: string, unfinishedAccountId?: string): Promise<{ localCleanupComplete: boolean }> {
+export async function deleteAccount(password: string, unfinishedAccountId?: string, captchaToken?: string): Promise<{ localCleanupComplete: boolean }> {
   const user = await getAuthUser();
   if (!user) throw new Error('Please sign in again.');
   if (unfinishedAccountId && user.id !== unfinishedAccountId) {
@@ -263,7 +263,7 @@ export async function deleteAccount(password: string, unfinishedAccountId?: stri
   const { data, error } = await supabase.functions.invoke('delete-account', {
     // Older deployments only accept POST for full account deletion.
     method: unfinishedAccountId ? 'DELETE' : 'POST',
-    body: { password, ...(unfinishedAccountId && { unfinishedAccountId }) },
+    body: { password, ...(unfinishedAccountId && { unfinishedAccountId }), ...(captchaToken && { captchaToken }) },
   });
   if (error) throw new Error(await getFunctionErrorMessage(error, 'Could not delete your account. Please try again.'));
   if (data?.deleted !== true) throw new Error('Account deletion was not confirmed. Please try again.');

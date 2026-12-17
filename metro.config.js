@@ -9,7 +9,7 @@ config.transformer = {
 };
 config.resolver = {
   ...resolver,
-  assetExts: [...resolver.assetExts.filter((extension) => extension !== 'svg'), 'lottie'],
+  assetExts: resolver.assetExts.filter((extension) => extension !== 'svg'),
   sourceExts: [...resolver.sourceExts, 'svg'],
 };
 
