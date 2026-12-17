@@ -398,6 +398,10 @@ verify_jwt = false
 [functions.delete-account]
 verify_jwt = false
 
+# Redeems a single-use scheduler credential using a private database RPC.
+[functions.check-missed-checkins]
+verify_jwt = false
+
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 

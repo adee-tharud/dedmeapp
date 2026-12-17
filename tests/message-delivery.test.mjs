@@ -316,6 +316,30 @@ test('push work retries temporary failures, records receipts, and invalidates on
   await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [member.owner]);
 });
 
+test('legacy over-cap registrations have bounded safety-notification fan-out', async () => {
+  const member = await reminderMember();
+  await db.exec('RESET ROLE');
+  await sql(`INSERT INTO push_tokens(user_id,token,platform,created_at)
+    SELECT $1, 'ExpoPushToken[legacy-fanout-'||i||']', 'android', now()-make_interval(secs=>i)
+    FROM generate_series(1,8) i`, [member.owner]);
+  const eventId = await advanceReminder(member);
+  assert.ok(eventId);
+  await sql('SELECT * FROM claim_escalation_push_work(100)');
+  await db.exec('RESET ROLE');
+  const registrations = await sql(`SELECT t.token FROM pebble_private.escalation_push_deliveries d
+    JOIN push_tokens t ON t.id=d.registration_id WHERE d.event_id=$1 ORDER BY t.token`, [eventId]);
+  assert.deepEqual(registrations.map(row => row.token), Array.from({length:5}, (_,i) => `ExpoPushToken[legacy-fanout-${i+1}]`));
+  assert.equal(await scalar('SELECT count(*)::int FROM push_tokens WHERE user_id=$1', [member.owner]), 8);
+  await role('authenticated', member.owner);
+  await assert.rejects(sql("SELECT register_push_token('ExpoPushToken[legacy-extra]','android')"), { code: 'PT409', detail: 'push_device_limit_reached' });
+  await sql("SELECT register_push_token('ExpoPushToken[legacy-fanout-8]','android')");
+  await db.exec('RESET ROLE');
+  assert.equal(await scalar("SELECT count(*)::int FROM pebble_private.eligible_push_registrations($1) WHERE token='ExpoPushToken[legacy-fanout-8]'", [member.owner]), 1);
+  await role('authenticated', member.owner);
+  await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [member.owner]);
+  await role();
+});
+
 test('overlapping claims and a check-in after claiming suppress duplicate or stale notifications', async () => {
   const member = await reminderMember();
   const registration = await registerTestPush(member.owner, 'stale');

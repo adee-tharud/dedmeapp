@@ -92,7 +92,8 @@ export default function SignInScreen() {
     requestInFlight.current = true;
     setIsResettingPassword(true);
     try {
-      await requestPasswordReset(result.data);
+      const captchaToken = await requestCaptchaToken();
+      await requestPasswordReset({ ...result.data, captchaToken });
       router.push({
         pathname: '/(auth)/verify-otp',
         params: { email: result.data.email, context: 'recovery' },

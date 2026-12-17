@@ -203,9 +203,10 @@ async function getFunctionErrorMessage(error: unknown, fallback: string): Promis
 }
 
 /** Starts the server-owned email OTP password-reset flow. */
-export async function requestPasswordReset({ email }: PasswordResetRequestInput): Promise<void> {
+export async function requestPasswordReset({ email, captchaToken }: PasswordResetRequestInput & { captchaToken?: string }): Promise<void> {
+  if (!captchaToken) throw new Error('Security check is unavailable. Please try again later.');
   const { data, error } = await supabase.functions.invoke('request-password-reset', {
-    body: { email: email.trim().toLowerCase() },
+    body: { email: email.trim().toLowerCase(), captchaToken },
   });
   if (error) throw new Error(await getFunctionErrorMessage(error, 'Could not start password reset. Please try again.'));
   if (typeof data?.challenge !== 'string' || !/^[a-f\d]{64}$/.test(data.challenge)) throw new Error('Could not start password reset. Please try again.');

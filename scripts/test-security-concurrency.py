@@ -216,7 +216,27 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon,authent
                  f" ON e.user_id=c.user_id WHERE e.id='{second}' GROUP BY e.created_at") == 't'
     assert query(claim_statement).splitlines()[-1] == '0'
 
-    print(json.dumps({'native_engine': query('SHOW server_version'), 'parallel_sessions': 2, 'caregiver_freeze_waited_for_member_lock': True, 'identity_unlink_waited_for_member_lock': True, 'roster_deadline_and_count_preserved': True, 'only_one_push_handoff_claim_succeeded': True, 'claim_during_legacy_logout_denied': True, 'only_one_stage_advance_succeeded': True, 'only_one_push_lease_succeeded': True, 'check_in_while_advancing_cancels_reminder': True, 'real_provider_calls': 0}))
+    # Two concurrent registrations competing for one remaining device slot.
+    # The quota row must also protect the cap under a fixed MVCC snapshot.
+    for isolation in ('READ COMMITTED', 'REPEATABLE READ'):
+        limited_owner = str(uuid.uuid4())
+        query(f"INSERT INTO auth.users(id,email) VALUES('{limited_owner}','{limited_owner}@example.test')")
+        for index in range(4):
+            query(as_account(limited_owner, f"SELECT register_push_token('ExpoPushToken[{limited_owner}-{index}]','ios')"))
+        holder = open_session('peartap-device-slot-holder')
+        send_to_marker(holder, 'BEGIN; ' + as_account(limited_owner, f"SELECT register_push_token('ExpoPushToken[{limited_owner}-4]','ios')"))
+        deleter = subprocess.Popen(
+            [pg+'psql', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c',
+             f"BEGIN ISOLATION LEVEL {isolation}; " + as_account(limited_owner, f"SELECT register_push_token('ExpoPushToken[{limited_owner}-5]','ios')") + '; COMMIT'],
+            env=dict(env, PGAPPNAME='peartap-device-slot-competitor'), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        wait_for_lock(deleter, 'peartap-device-slot-competitor')
+        commit_session(holder)
+        _, errors = deleter.communicate(timeout=10)
+        assert deleter.returncode != 0 and ('five-device notification limit' in errors or 'could not serialize' in errors), errors
+        assert query(f"SELECT count(*) FROM push_tokens WHERE user_id='{limited_owner}'") == '5'
+
+    print(json.dumps({'native_engine': query('SHOW server_version'), 'parallel_sessions': 2, 'caregiver_freeze_waited_for_member_lock': True, 'identity_unlink_waited_for_member_lock': True, 'roster_deadline_and_count_preserved': True, 'only_one_push_handoff_claim_succeeded': True, 'claim_during_legacy_logout_denied': True, 'only_one_stage_advance_succeeded': True, 'only_one_push_lease_succeeded': True, 'check_in_while_advancing_cancels_reminder': True, 'parallel_registrations_respect_device_cap_at_read_committed_and_repeatable_read': True, 'real_provider_calls': 0}))
 finally:
     for process in (holder, deleter):
         if process is not None and process.poll() is None: process.kill(); process.wait()

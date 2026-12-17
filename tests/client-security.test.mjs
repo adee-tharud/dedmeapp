@@ -159,6 +159,88 @@ test('Turnstile tokens travel only with the Supabase auth request that uses them
  ]);
 });
 
+test('initial password recovery and resends use fresh CAPTCHA tokens and preserve a throttled challenge', async () => {
+ const requests = [], saved = [], routes = [];
+ const email = 'member@example.test';
+ let throttle = false, captchaAttempts = 0, cancel = true;
+ const auth = await moduleAt('src/features/auth/auth.service.ts', {
+  '@/lib/supabase': { supabase: { functions: { invoke: async (name, options) => {
+   requests.push([name, JSON.parse(JSON.stringify(options.body))]);
+   if (throttle) return { error: { context: { json: async () => ({ error: 'Too many requests' }) } } };
+   return { data: { challenge: requests.length.toString(16).padStart(64, '0') } };
+  } } } },
+  './session.service': { savePasswordResetChallenge: async (address, challenge) => saved.push([address, challenge]) },
+  './profile.service': {}, '@/features/notifications': {}, '@/features/messages/messages.draft.store': {}, '@/lib/queryClient': {},
+ });
+ await assert.rejects(auth.requestPasswordReset({ email }), /Security check/);
+ assert.deepEqual(requests, []);
+ const state = [];
+ let cursor = 0;
+ const react = {
+  createElement: (_, props, ...children) => ({ props: { ...props, children } }),
+  useState(initial) {
+   const slot = cursor++;
+   if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+   return [state[slot], value => { state[slot] = value; }];
+  },
+  useRef(value) { const slot = cursor++; return state[slot] ?? (state[slot] = { current: value }); },
+  useEffect() {}, useCallback: fn => fn,
+ };
+ const theme = new Proxy({}, { get: (_, key) => key === Symbol.toPrimitive ? () => 1 : theme });
+ const schema = await moduleAt('src/features/auth/auth.schema.ts');
+ const common = {
+  react,
+  'react-native': { StyleSheet: { create: value => value }, Platform: { OS: 'android' }, Dimensions: { get: () => ({ width: 400 }) }, Animated: { Value: class {} } },
+  'expo-router': { router: { push: route => routes.push(JSON.parse(JSON.stringify(route))) }, useLocalSearchParams: () => ({ context: 'recovery', email }) },
+  'react-native-safe-area-context': {}, 'react-native-svg': {}, '../../components/ui/Input': {},
+  '../../theme/tokens': { colors: theme, fontSizes: theme, fontWeights: theme, radii: theme, spacing: theme },
+  '@/features/auth/AuthLegalNotice': {}, '@/features/auth': { ...schema, ...auth, useAuth: () => ({}) },
+  '@/features/auth/useTurnstile': { useTurnstile: () => ({ turnstileChallenge: null, requestCaptchaToken: async () => {
+   captchaAttempts++;
+   if (cancel) throw new Error('Security check canceled');
+   return `captcha-${captchaAttempts}`;
+  } }) },
+ };
+ const { default: SignIn } = await moduleAt('src/app/(auth)/sign-in.tsx', { ...common, '../../../assets/visual-story.jpg': 1 });
+ const render = Screen => { cursor = 0; return Screen(); };
+ function find(element, property, value) {
+  if (!element?.props) return undefined;
+  if (element.props[property] === value) return element.props;
+  for (const child of element.props.children.flat()) {
+   const found = find(child, property, value);
+   if (found) return found;
+  }
+ }
+ find(render(SignIn), 'label', 'Email').onChangeText(email);
+ await find(render(SignIn), 'accessibilityLabel', 'Forgot password').onPress();
+ assert.deepEqual(requests, []);
+ assert.deepEqual(routes, []);
+ cancel = false;
+ await find(render(SignIn), 'accessibilityLabel', 'Forgot password').onPress();
+ assert.equal(routes.at(-1).params.context, 'recovery');
+ assert.equal(saved.length, 1);
+
+ state.length = 0;
+ const { default: VerifyOtp } = await moduleAt('src/app/(auth)/verify-otp.tsx', {
+  ...common,
+  '@/features/auth/signup-verification': await moduleAt('src/features/auth/signup-verification.ts'),
+ });
+ render(VerifyOtp);
+ state[7] = Date.now() - 61_000; // requestedAt
+ state[8] = Date.now();
+ throttle = true;
+ await find(render(VerifyOtp), 'accessibilityLabel', 'Resend verification code').onPress();
+ assert.equal(saved.length, 1); // keep the challenge from the previous email
+ throttle = false;
+ await find(render(VerifyOtp), 'accessibilityLabel', 'Resend verification code').onPress();
+ assert.equal(saved.length, 2);
+ assert.deepEqual(requests, [
+  ['request-password-reset', { email, captchaToken: 'captcha-2' }],
+  ['request-password-reset', { email, captchaToken: 'captcha-3' }],
+  ['request-password-reset', { email, captchaToken: 'captcha-4' }],
+ ]);
+});
+
 test('account deletion waits for a fresh Turnstile token and forwards it for both deletion methods', async () => {
  const requests = [], routes = [], state = [];
  let cursor = 0, challenge, challengeCount = 0;
@@ -505,6 +587,20 @@ test('a failed push release preserves the proof and a conflicted login preserves
   assert.equal(signedOut, true);
   assert.equal(await service.registerPushToken('next', () => true, true), 'handoff_required');
   assert.deepEqual(JSON.parse(storage.value), { userId: 'previous', token, handoffProof: proof });
+});
+
+test('push registration distinguishes device capacity from handoff and rate limiting', async () => {
+  const storage = { value: null };
+  let error = { code: 'PT409', details: 'push_device_limit_reached' };
+  const { service } = await loadPushService('ios', async () => ({ error }), storage);
+  assert.equal(await service.registerPushToken('member', () => true, true), 'device_limit');
+  assert.equal(storage.value, null);
+  error = { code: 'PT429' };
+  assert.equal(await service.registerPushToken('member', () => true, true), 'rate_limited');
+  assert.equal(storage.value, null);
+  error = null;
+  assert.equal(await service.registerPushToken('member', () => true, true), 'registered');
+  assert.equal(JSON.parse(storage.value).userId, 'member');
 });
 
 test('Expo Router preserves deep link query parameters on a round trip', () => {

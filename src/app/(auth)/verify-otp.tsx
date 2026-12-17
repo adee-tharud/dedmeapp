@@ -319,11 +319,11 @@ export default function VerifyOtpScreen() {
     setInfoMessage('');
 
     try {
+      const captchaToken = await requestCaptchaToken();
       if (isPasswordRecovery) {
-        await requestPasswordReset({ email });
+        await requestPasswordReset({ email, captchaToken });
         setRequestedAt(Date.now());
       } else {
-        const captchaToken = await requestCaptchaToken();
         setRequestedAt(await resendOtp(email, captchaToken));
       }
       setNow(Date.now());
