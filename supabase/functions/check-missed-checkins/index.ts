@@ -7,8 +7,8 @@
  *  1. Validate incoming request is from the pg_cron scheduler (service-role token).
  *  2. Query all users whose last check-in is overdue (Gap 1).
  *  3. For each overdue user, determine escalation stage using escalation_events (Gap 3).
- *  4. Stage 1 – Push reminder to monitored person (Gap 2).
- *  5. Stage 2 – Second push to monitored person (Gap 2).
+ *  4. Stage 1 – Queue the first reminder and start the grace period.
+ *  5. Stage 2 – Queue the second reminder after the grace period.
  *  6. Stage 3 – Open a welfare check with connected caregivers and alert them
  *               by push and email. If the whole roster disconnects, a
  *               replacement caregiver receives a fresh 36-hour window.
@@ -18,7 +18,7 @@
  *       b. Only a unanimous 'person_okay' response resolves the escalation.
  *       c. The deadline expires before unanimous confirmation → schedule delivery.
  *       d. While waiting, retry pending emails and send one follow-up if nobody responds.
- *  8. Process due invitation reminders after the welfare checks.
+ *  8. Process due push deliveries, push receipts and invitation reminders.
  *  9. Return JSON summary { processed, escalated }.
  *
  * Security:
@@ -78,6 +78,7 @@ interface OverdueUser {
   time_zone: string;
   grace_period_hours: number | null;
   last_check_in: string | null;
+  due_at: string;
 }
 
 interface EscalationEvent {
@@ -357,140 +358,181 @@ function tryDecryptEscrow(ciphertext: string, escrowSecretKey: Uint8Array): stri
   }
 }
 
-// ── Push notification helper (Gap 2) ─────────────────────────────────────────
+// ── Push delivery and receipt processing ────────────────────────────────────
 
-/**
- * Sends a push notification via the Expo Push API.
- *
- * Lives entirely server-side — the client app only registers tokens;
- * all sending is server-initiated from this Edge Function.
- */
-/**
- * Sends a push notification via the Expo Push API.
- *
- * Lives entirely server-side — the client app only registers tokens;
- * all sending is server-initiated from this Edge Function.
- *
- * @param data  Optional key-value data payload (delivered to app's notification handler).
- *              Use { url: 'peartap://welfare-check/<id>' } for deep-link notifications.
- */
-async function sendExpoPush(
-  token: string,
-  title: string,
-  body: string,
-  data?: Record<string, string>,
-): Promise<boolean> {
+interface PushWork {
+  delivery_id: string;
+  claim_id: string;
+  ticket_id: string | null;
+}
+
+interface PushDestination {
+  token: string;
+  member_id: string;
+  stage: 'stage_1' | 'stage_2' | 'stage_3';
+  member_name: string;
+}
+
+type PushOutcome =
+  | { outcome: 'ticket'; ticketId: string }
+  | { outcome: 'provider_accepted' }
+  | { outcome: 'retry_send' | 'retry_receipt' | 'invalid_token' | 'failed'; errorCode: string };
+
+interface ExpoPushResult {
+  status?: string;
+  id?: string;
+  details?: { error?: unknown };
+}
+
+function pushPayload(destination: PushDestination): Record<string, unknown> {
+  const payload = { to: destination.token, sound: 'default' };
+  if (destination.stage === 'stage_1') {
+    return { ...payload, title: 'Are you okay?', body: "You haven't checked in yet. Tap to check in.", data: {} };
+  }
+  if (destination.stage === 'stage_2') {
+    return {
+      ...payload,
+      title: '⚠️ Still waiting for your check-in',
+      body: "We still haven't heard from you. Tap here urgently to check in and let your circle know you're safe.",
+      data: {},
+    };
+  }
+  return {
+    ...payload,
+    title: '⚠️ Welfare Check Required',
+    body: `${destination.member_name} has not checked in. Please check on them and confirm their status.`,
+    data: { url: `${APP_SCHEME}://welfare-check/${destination.member_id}` },
+  };
+}
+
+function pushProviderError(result: ExpoPushResult): PushOutcome {
+  const value = result.details?.error;
+  const errorCode = typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value)
+    ? value : 'UnknownPushError';
+  if (errorCode === 'DeviceNotRegistered') return { outcome: 'invalid_token', errorCode };
+  if (['MessageTooBig', 'MismatchSenderId', 'InvalidCredentials'].includes(errorCode)) {
+    return { outcome: 'failed', errorCode };
+  }
+  return { outcome: 'retry_send', errorCode };
+}
+
+async function sendExpoPush(destination: PushDestination): Promise<PushOutcome> {
   try {
     const response = await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to: token, title, body, sound: 'default', data: data ?? {} }),
+      body: JSON.stringify(pushPayload(destination)),
+      signal: AbortSignal.timeout(10_000),
     });
-    const respData = await response.json().catch(() => ({}));
-    const ticket = Array.isArray(respData?.data)
-  ? respData.data[0]
-  : respData?.data;
-    if (!response.ok || ticket?.status !== 'ok') {
-      console.error('[check-missed-checkins] Expo Push API error:', response.status, respData);
-      return false;
+    if (!response.ok) {
+      const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+      return { outcome: retryable ? 'retry_send' : 'failed', errorCode: `HTTP_${response.status}` };
     }
-    return true;
-  } catch (err) {
-    console.error('[check-missed-checkins] sendExpoPush fetch failed:', err);
-    return false;
+    const body = await response.json();
+    const ticket: ExpoPushResult | undefined = Array.isArray(body?.data) ? body.data[0] : body?.data;
+    if (ticket?.status === 'ok' && typeof ticket.id === 'string' && ticket.id.length > 0 && ticket.id.length <= 128) {
+      return { outcome: 'ticket', ticketId: ticket.id };
+    }
+    if (ticket?.status === 'error') return pushProviderError(ticket);
+    return { outcome: 'retry_send', errorCode: 'MissingPushTicket' };
+  } catch {
+    return { outcome: 'retry_send', errorCode: 'PushNetworkError' };
   }
 }
 
-/**
- * Gap 2 helper — fetches all push tokens for `userId`.
- *
- * Must use the service-role client: push_tokens RLS only allows users to read
- * their OWN tokens. The service role bypasses RLS so we can read any user's tokens
- * for cross-user notification dispatch. This is intentional and documented in the
- * knowledge base (Gotcha #3).
- */
-// deno-lint-ignore no-explicit-any
-async function getPushTokensForUser(supabase: any, userId: string): Promise<string[]> {
-  const { data, error } = await supabase
-    .from('push_tokens')
-    .select('token')
-    .eq('user_id', userId);
+async function checkExpoPushReceipt(ticketId: string): Promise<PushOutcome> {
+  try {
+    const response = await fetch('https://exp.host/--/api/v2/push/getReceipts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [ticketId] }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) return { outcome: 'retry_receipt', errorCode: `HTTP_${response.status}` };
+    const body = await response.json();
+    const receipt: ExpoPushResult | undefined = body?.data?.[ticketId];
+    if (receipt?.status === 'ok') return { outcome: 'provider_accepted' };
+    if (receipt?.status === 'error') return pushProviderError(receipt);
+    return { outcome: 'retry_receipt', errorCode: 'ReceiptPending' };
+  } catch {
+    return { outcome: 'retry_receipt', errorCode: 'ReceiptNetworkError' };
+  }
+}
 
+async function processPushWork(supabase: SupabaseClient, work: PushWork): Promise<void> {
+  let result: PushOutcome;
+  if (work.ticket_id) {
+    result = await checkExpoPushReceipt(work.ticket_id);
+  } else {
+    const { data, error } = await supabase.rpc('escalation_push_destination', {
+      p_delivery_id: work.delivery_id, p_claim_id: work.claim_id,
+    }).maybeSingle();
+    if (error) {
+      console.error('[check-missed-checkins] Push destination check failed:', error.code);
+      return; // The claim expires and can be retried safely.
+    }
+    result = data
+      ? await sendExpoPush(data as PushDestination)
+      : { outcome: 'failed', errorCode: 'StaleDestination' };
+  }
+
+  const { data: completed, error } = await supabase.rpc('complete_escalation_push_work', {
+    p_delivery_id: work.delivery_id,
+    p_claim_id: work.claim_id,
+    p_outcome: result.outcome,
+    p_ticket_id: 'ticketId' in result ? result.ticketId : null,
+    p_error_code: 'errorCode' in result ? result.errorCode : null,
+  });
+  if (error || !completed) {
+    console.error('[check-missed-checkins] Push work completion failed:', error?.code ?? 'ClaimExpired');
+  } else if ('errorCode' in result) {
+    // Provider messages may contain device tokens or private content.
+    console.warn('[check-missed-checkins] Push delivery outcome:', work.delivery_id, result.errorCode);
+  }
+}
+
+async function processEscalationPushes(supabase: SupabaseClient): Promise<void> {
+  // Claims persist across worker invocations and prevent overlapping sends.
+  const { data, error } = await supabase.rpc('claim_escalation_push_work', { p_limit: 100 });
   if (error) {
-    console.error(
-      `[check-missed-checkins] getPushTokensForUser(${userId}) error:`,
-      error.message,
-    );
-    return [];
+    console.error('[check-missed-checkins] Push work claim failed:', error.code);
+    return;
   }
-  return (data ?? []).map((r: { token: string }) => r.token);
-}
-
-// deno-lint-ignore no-explicit-any
-async function sendPushToUser(
-  supabase: any,
-  userId: string,
-  title: string,
-  body: string,
-  data?: Record<string, string>,
-): Promise<void> {
-  const tokens = await getPushTokensForUser(supabase, userId);
-  if (tokens.length === 0) {
-    throw new Error(`No Expo push token is registered for user ${userId}.`);
-  }
-
-  const results = await Promise.all(tokens.map(token => sendExpoPush(token, title, body, data)));
-  if (!results.some(Boolean)) {
-    throw new Error(`Expo rejected every push ticket for user ${userId}.`);
+  const work = (data ?? []) as PushWork[];
+  const concurrency = 20;
+  for (let index = 0; index < work.length; index += concurrency) {
+    const results = await Promise.allSettled(work.slice(index, index + concurrency)
+      .map(item => processPushWork(supabase, item)));
+    if (results.some(result => result.status === 'rejected')) {
+      console.error('[check-missed-checkins] Unexpected push work failure; claims will expire.');
+    }
   }
 }
 
 // ── Escalation stage handlers ─────────────────────────────────────────────────
 
-/**
- * Gap 2 / Gap 3: Stage 1 — First reminder push to the monitored person.
- * Fires when a user is overdue and no escalation event exists yet.
- *
- * After sending, inserts a row into escalation_events (append-only audit log).
- */
-// deno-lint-ignore no-explicit-any
-async function fireStage1(supabase: any, user: OverdueUser): Promise<void> {
-  console.log(`[check-missed-checkins] Firing Stage 1 for user ${user.user_id}`);
-
-  await sendPushToUser(supabase, user.user_id, 'Are you okay?', "You haven't checked in yet. Tap to check in.");
-
-  // escalation_events is append-only — always INSERT, never UPDATE/DELETE
-  const { error } = await supabase.from('escalation_events').insert({
-    user_id: user.user_id,
-    stage: 'stage_1',
+async function advanceMemberReminder(
+  supabase: SupabaseClient,
+  user: OverdueUser,
+  previousEventId: string | null,
+): Promise<boolean> {
+  // The event and its notification recipient commit in the same transaction,
+  // even when no device has registered for push notifications.
+  const { data: eventId, error } = await supabase.rpc('advance_member_reminder', {
+    p_user_id: user.user_id,
+    p_previous_event_id: previousEventId,
+    p_last_check_in: user.last_check_in,
+    p_due_at: user.due_at,
+    p_frequency: user.check_in_frequency_days,
+    p_reminder_time: user.reminder_time,
+    p_time_zone: user.time_zone,
+    p_grace_period: user.grace_period_hours,
   });
-  if (error) throw new Error(`Could not record stage_1: ${error.message}`);
-
-  console.log(`[check-missed-checkins] Stage 1 fired + logged for user ${user.user_id}`);
-}
-
-/**
- * Gap 2 / Gap 3: Stage 2 — Second, more urgent push to the monitored person.
- * Fires after grace_period_hours has elapsed since Stage 1.
- */
-// deno-lint-ignore no-explicit-any
-async function fireStage2(supabase: any, user: OverdueUser): Promise<void> {
-  console.log(`[check-missed-checkins] Firing Stage 2 for user ${user.user_id}`);
-
-  await sendPushToUser(
-    supabase,
-    user.user_id,
-    '⚠️ Still waiting for your check-in',
-    "We still haven't heard from you. Tap here urgently to check in and let your circle know you're safe.",
-  );
-
-  const { error } = await supabase.from('escalation_events').insert({
-    user_id: user.user_id,
-    stage: 'stage_2',
-  });
-  if (error) throw new Error(`Could not record stage_2: ${error.message}`);
-
-  console.log(`[check-missed-checkins] Stage 2 fired + logged for user ${user.user_id}`);
+  if (error) {
+    console.error('[check-missed-checkins] Could not advance member reminder:', error.code);
+    return false;
+  }
+  return !!eventId;
 }
 
 /**
@@ -517,12 +559,10 @@ async function fireStage3(
   resendApiKey: string | null,
   fromEmail: string,
 ): Promise<boolean> {
-  const displayName = user.name?.trim() || 'Someone in your circle';
-
-  // The database trigger commits the event and full caregiver roster together.
+  // The database commits the event, caregiver roster and push recipients together.
   // A failed roster insert rolls back the event, allowing a clean retry.
-  const { data: eventId, error: evtError } = await supabase.rpc('open_welfare_check', {
-    p_stage_2_event_id: previousEventId,
+  const { data: eventId, error: evtError } = await supabase.rpc('open_welfare_check_with_push', {
+    p_previous_event_id: previousEventId,
   });
   if (evtError) {
     console.error(`[check-missed-checkins] Stage 3 creation failed for ${user.user_id}:`, evtError.message);
@@ -539,32 +579,8 @@ async function fireStage3(
     return true;
   }
 
-  const emailWork = sendWelfareCheckEmails(supabase, caregivers ?? [], resendApiKey, fromEmail);
-  try {
-    for (const cg of caregivers ?? []) {
-      if (!cg.caregiver_user_id) continue; // identity may have been deleted after the snapshot
-      const caregiverTokens = await getPushTokensForUser(supabase, cg.caregiver_user_id);
-      for (const token of caregiverTokens) {
-        await sendExpoPush(
-          token,
-          '⚠️ Welfare Check Required',
-          `${displayName} has not checked in. Please check on them and confirm their status.`,
-          { url: `${APP_SCHEME}://welfare-check/${user.user_id}` },
-        );
-      }
-    }
-  } finally {
-    await emailWork;
-  }
-
+  await sendWelfareCheckEmails(supabase, caregivers ?? [], resendApiKey, fromEmail);
   const cgCount = (caregivers ?? []).length;
-  if (cgCount === 0) {
-    // No caregivers at all — deliver messages immediately, no one to confirm
-    console.warn(
-      `[check-missed-checkins] User ${user.user_id} has no accepted caregivers at Stage 3 — ` +
-      'messages will be treated as auto-delivered on next tick (no confirmation rows inserted).',
-    );
-  }
 
   console.log(
     `[check-missed-checkins] Stage 3 fired for user ${user.user_id}. ` +
@@ -1133,8 +1149,8 @@ If you are concerned about their wellbeing, please try to reach them directly or
  * Determines the next escalation stage for a given overdue user and fires it.
  *
  * State machine rules:
- *   No event              → fire Stage 1
- *   stage_1 + elapsed >= grace_period_hours → fire Stage 2
+ *   No event              → record Stage 1
+ *   stage_1 + elapsed >= grace_period_hours → record Stage 2
  *   stage_2 + elapsed >= grace_period_hours → fire Stage 3 (alerts + open confirmation gate)
  *   stage_3               → check caregiver_confirmations via processStage3Pending()
  *   stage_3_resolved      → terminal (person okay; no further action)
@@ -1186,15 +1202,13 @@ async function processOverdueUser(
   const now = new Date();
 
   if (!latestEvent) {
-    await fireStage1(supabase, user);
-    return true;
+    return advanceMemberReminder(supabase, user, null);
   }
 
   if (latestEvent.stage === 'stage_1') {
     const elapsed = hoursDiff(latestEvent.created_at, now);
     if (elapsed >= gracePeriod) {
-      await fireStage2(supabase, user);
-      return true;
+      return advanceMemberReminder(supabase, user, latestEvent.id);
     }
     // Still within grace period — wait for next cron tick
     return false;
@@ -1372,6 +1386,7 @@ Deno.serve(async (req) => {
           time_zone: profile.time_zone,
           grace_period_hours: profile.grace_period_hours,
           last_check_in: null,
+          due_at: dueAt.toISOString(),
         });
         continue;
       }
@@ -1384,6 +1399,7 @@ Deno.serve(async (req) => {
         time_zone: profile.time_zone,
         grace_period_hours: profile.grace_period_hours,
         last_check_in: lastCheckIn,
+        due_at: dueAt.toISOString(),
       });
     }
 
@@ -1405,6 +1421,14 @@ Deno.serve(async (req) => {
           err,
         );
       }
+    }
+
+    // Process receipts even after a safety cycle resolves. New sends are
+    // revalidated against the current cycle by the database.
+    try {
+      await processEscalationPushes(supabase);
+    } catch (error) {
+      console.error('[check-missed-checkins] Push processing failed:', error instanceof Error ? error.name : 'UnknownError');
     }
 
     // Invitation reminders are ancillary to the safety workflow. Preserve the

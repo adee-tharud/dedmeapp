@@ -114,7 +114,109 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon,authent
     assert_concurrent_claim_denied(as_account(recipient, f"DELETE FROM public.push_tokens WHERE token='{token}';"))
     assert query(f"SELECT count(*) FROM public.push_tokens WHERE token='{token}'") == '0'
     assert query(f"SELECT previous_user_id FROM pebble_private.push_token_handoffs WHERE token='{token}'") == recipient
-    print(json.dumps({'native_engine': query('SHOW server_version'), 'parallel_sessions': 2, 'caregiver_freeze_waited_for_member_lock': True, 'identity_unlink_waited_for_member_lock': True, 'roster_deadline_and_count_preserved': True, 'only_one_push_handoff_claim_succeeded': True, 'claim_during_legacy_logout_denied': True, 'real_provider_calls': 0}))
+
+    # Stage transitions and notification leases are new independent writes.
+    # Exercise both using separate connections, not a serialized test engine.
+    reminder_member = str(uuid.uuid4())
+    past = query("SELECT (now()-interval '5 days')::text")
+    query(f"INSERT INTO auth.users(id,email) VALUES('{reminder_member}','reminder@example.test');"
+          f"UPDATE profiles SET onboarding_completed_at=now(),monitoring_enabled=true WHERE id='{reminder_member}';"
+          f"INSERT INTO check_ins(user_id,checked_in_at) VALUES('{reminder_member}','{past}')")
+
+    def as_service(statement):
+        return f"SET request.jwt.claim.role='service_role'; SET ROLE service_role; {statement}"
+
+    def advance(previous):
+        previous_arg = f"'{previous}'" if previous else "NULL"
+        return as_service(
+            f"SELECT advance_member_reminder(p.id,{previous_arg},'{past}','{past}',"
+            f"p.check_in_frequency_days,p.reminder_time,p.time_zone,p.grace_period_hours)"
+            f" FROM profiles p WHERE p.id='{reminder_member}'"
+        )
+
+    def open_session(label):
+        return subprocess.Popen(
+            [pg+'psql', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1'],
+            env=dict(env, PGAPPNAME=label), stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+
+    def send_to_marker(process, statement):
+        process.stdin.write(statement + ";\n\\echo STATEMENT_FINISHED\n")
+        process.stdin.flush()
+        lines = []
+        while True:
+            line = process.stdout.readline()
+            if 'STATEMENT_FINISHED' in line:
+                return '\n'.join(lines)
+            if process.poll() is not None:
+                raise RuntimeError(process.stderr.read())
+            if line.strip():
+                lines.append(line.strip())
+
+    def wait_for_lock(waiting, label):
+        for _ in range(100):
+            if query(f"SELECT coalesce(bool_or(wait_event_type='Lock'),false) FROM pg_stat_activity WHERE application_name='{label}'") == 't':
+                return
+            assert waiting.poll() is None, 'Concurrent request must wait for the existing transaction'
+            time.sleep(0.05)
+        raise AssertionError('Concurrent request failed to wait')
+
+    def commit_session(process):
+        process.stdin.write('COMMIT;\n\\q\n')
+        process.stdin.flush()
+        output, errors = process.communicate(timeout=10)
+        assert process.returncode == 0, errors
+        return output.strip()
+
+    holder = open_session('peartap-reminder-holder')
+    first = send_to_marker(holder, 'BEGIN; ' + advance(None))
+    assert first and uuid.UUID(first)
+    deleter = subprocess.Popen(
+        [pg+'psql', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', advance(None)],
+        env=dict(env, PGAPPNAME='peartap-reminder-competitor'),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    wait_for_lock(deleter, 'peartap-reminder-competitor')
+    commit_session(holder)
+    output, errors = deleter.communicate(timeout=10)
+    assert deleter.returncode == 0 and not output.strip(), errors
+    assert query(f"SELECT count(*) FROM escalation_events WHERE user_id='{reminder_member}' AND stage='stage_1'") == '1'
+
+    query(as_account(reminder_member, "SELECT public.register_push_token('ExpoPushToken[concurrent-reminder]','ios')"))
+    holder = open_session('peartap-reminder-lease-holder')
+    claim_statement = as_service('SELECT count(*) FROM claim_escalation_push_work(10)')
+    assert send_to_marker(holder, 'BEGIN; ' + claim_statement) == '1'
+    deleter = subprocess.Popen(
+        [pg+'psql', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', claim_statement],
+        env=dict(env, PGAPPNAME='peartap-reminder-lease-competitor'),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    wait_for_lock(deleter, 'peartap-reminder-lease-competitor')
+    commit_session(holder)
+    output, errors = deleter.communicate(timeout=10)
+    assert deleter.returncode == 0 and output.strip() == '0', errors
+
+    query(f"UPDATE escalation_events SET created_at=now()-interval '25 hours' WHERE id='{first}'")
+    # Start the check-in transaction before Stage 2. It must use its time
+    # after the safety lock becomes available, otherwise the reminder can
+    # appear newer than the tap and survive cancellation.
+    deleter = open_session('peartap-reminder-check-in')
+    send_to_marker(deleter, f"BEGIN; SET request.jwt.claim.sub='{reminder_member}'; SET ROLE authenticated; SELECT now()")
+    holder = open_session('peartap-reminder-stage-two')
+    second = send_to_marker(holder, 'BEGIN; ' + advance(first))
+    assert second and uuid.UUID(second)
+    deleter.stdin.write(f"INSERT INTO check_ins(user_id) VALUES('{reminder_member}');\nCOMMIT;\n\\q\n")
+    deleter.stdin.flush()
+    wait_for_lock(deleter, 'peartap-reminder-check-in')
+    commit_session(holder)
+    _, errors = deleter.communicate(timeout=10)
+    assert deleter.returncode == 0, errors
+    assert query(f"SELECT max(checked_in_at)>=e.created_at FROM check_ins c JOIN escalation_events e"
+                 f" ON e.user_id=c.user_id WHERE e.id='{second}' GROUP BY e.created_at") == 't'
+    assert query(claim_statement).splitlines()[-1] == '0'
+
+    print(json.dumps({'native_engine': query('SHOW server_version'), 'parallel_sessions': 2, 'caregiver_freeze_waited_for_member_lock': True, 'identity_unlink_waited_for_member_lock': True, 'roster_deadline_and_count_preserved': True, 'only_one_push_handoff_claim_succeeded': True, 'claim_during_legacy_logout_denied': True, 'only_one_stage_advance_succeeded': True, 'only_one_push_lease_succeeded': True, 'check_in_while_advancing_cancels_reminder': True, 'real_provider_calls': 0}))
 finally:
     for process in (holder, deleter):
         if process is not None and process.poll() is None: process.kill(); process.wait()

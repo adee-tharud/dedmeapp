@@ -12,7 +12,11 @@ Deno.serve(async (req) => {
   const body = await readBody(req).catch(() => ({} as Record<string, unknown>));
   const password = body.password;
   const unfinishedAccountId = body.unfinishedAccountId;
+  const captchaToken = body.captchaToken;
   if (typeof password !== 'string' || !password || new TextEncoder().encode(password).length > 72) return json({ error: 'Enter your current password.' }, 400);
+  if (captchaToken !== undefined && (typeof captchaToken !== 'string' || !captchaToken.trim() || captchaToken.length > 2048)) {
+    return json({ error: 'The security check is invalid. Please try again.' }, 400);
+  }
   if (unfinishedOnly && (typeof unfinishedAccountId !== 'string' || !unfinishedAccountId)) {
     return json({ error: 'Invalid account selection.' }, 400);
   }
@@ -27,7 +31,12 @@ Deno.serve(async (req) => {
     return json({ error: 'The signed-in account changed. Please try again.' }, 409);
   }
   const verifier = createClient(url, anonKey, options);
-  const { data: confirmed, error: passwordError } = await verifier.auth.signInWithPassword({ email: user.email, password });
+  const { data: confirmed, error: passwordError } = await verifier.auth.signInWithPassword({
+    email: user.email,
+    password,
+    ...(captchaToken && { options: { captchaToken } }),
+  });
+  if (passwordError?.code === 'captcha_failed') return json({ error: 'The security check could not be verified. Please try again.' }, 403);
   if (passwordError || confirmed.user?.id !== user.id || !confirmed.session) return json({ error: 'Your password could not be verified. Please try again.' }, 403);
   const preparation = unfinishedOnly ? 'prepare_unfinished_account_deletion' : 'prepare_account_deletion';
   const { data: prepared, error: prepareError } = await admin.rpc(preparation, { p_user_id: user.id });

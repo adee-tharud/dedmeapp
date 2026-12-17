@@ -188,6 +188,8 @@ test('invite cleanup reauthenticates the selected account and only uses the guar
   });
   const account = await user();
   const calls = [];
+  const validCaptchaTokens = new Set(['wrong-password-token', 'complete-account-token', 'unfinished-account-token']);
+  let captchaRequired = true;
   let handler;
   const admin = {
     auth: {
@@ -206,8 +208,9 @@ test('invite cleanup reauthenticates the selected account and only uses the guar
     },
   };
   const verifier = { auth: {
-    signInWithPassword: async ({ email, password }) => {
+    signInWithPassword: async ({ email, password, options }) => {
       assert.equal(email, account.email);
+      if (captchaRequired && !validCaptchaTokens.delete(options?.captchaToken)) return { error: { code: 'captcha_failed' } };
       return password === 'matching-password'
         ? { data: { user: account, session: { access_token: 'test-token' } } }
         : { error: new Error('Incorrect password') };
@@ -219,21 +222,29 @@ test('invite cleanup reauthenticates the selected account and only uses the guar
     createClient: (_url, key) => key === 'SERVICE_ROLE_KEY' ? admin : verifier,
     Response, TextEncoder, TextDecoder,
   });
-  const remove = (id, password = 'matching-password') => handler(new Request('https://local.test/delete-account', {
+  const remove = (id, password = 'matching-password', captchaToken) => handler(new Request('https://local.test/delete-account', {
     method: 'DELETE', headers: { Authorization: 'Bearer test-token' },
-    body: JSON.stringify({ unfinishedAccountId: id, password }),
+    body: JSON.stringify({ unfinishedAccountId: id, password, captchaToken }),
   }));
 
   assert.equal((await remove(undefined)).status, 400);
   assert.equal((await remove(crypto.randomUUID())).status, 409);
-  assert.equal((await remove(account.id, 'wrong')).status, 403);
+  assert.equal((await remove(account.id, 'matching-password', {})).status, 400);
+  assert.equal((await remove(account.id, 'matching-password', 'a'.repeat(2049))).status, 400);
+  assert.equal((await remove(account.id)).status, 403);
+  assert.equal((await remove(account.id, 'matching-password', 'invalid-token')).status, 403);
+  assert.equal((await remove(account.id, 'wrong', 'wrong-password-token')).status, 403);
+  assert.equal((await remove(account.id, 'matching-password', 'wrong-password-token')).status, 403);
   assert.deepEqual(calls, []);
-  assert.equal((await remove(account.id)).status, 409);
-  assert.deepEqual(calls, ['prepare']);
+  assert.equal((await remove(account.id, 'matching-password', 'complete-account-token')).status, 409);
+  captchaRequired = false;
+  assert.equal((await remove(account.id)).status, 409); // local Auth can disable CAPTCHA
+  captchaRequired = true;
+  assert.deepEqual(calls, ['prepare', 'prepare']);
   await role();
   await sql('UPDATE profiles SET onboarding_completed_at=NULL, monitoring_enabled=false WHERE id=$1', [account.id]);
-  assert.equal((await remove(account.id)).status, 200);
-  assert.deepEqual(calls, ['prepare', 'prepare', 'revoke', account.id]);
+  assert.equal((await remove(account.id, 'matching-password', 'unfinished-account-token')).status, 200);
+  assert.deepEqual(calls, ['prepare', 'prepare', 'prepare', 'revoke', account.id]);
 });
 
 test('event and full caregiver roster are atomic; later joins do not alter its expected count',async()=>{
@@ -456,6 +467,7 @@ test('recovery and deletion handlers use real HTTP/SDK, isolated grants, and fai
   const {createClient}=require('@supabase/supabase-js');
   const owner=await user();
   const calls=[]; let failUpdate=false,failDelete=false,failRevoke=false,failProvider=false;
+  const validCaptchaTokens = new Set(['wrong-password-token', 'revoke-token', 'delete-token', 'retry-token']);
   const jwt=`${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({sub:owner.id,exp:Math.floor(Date.now()/1000)+3600})).toString('base64url')}.synthetic`;
   const authUser={id:owner.id,email:owner.email,aud:'authenticated',role:'authenticated',created_at:new Date().toISOString()};
   const server=createServer(async(req,res)=>{
@@ -478,6 +490,8 @@ test('recovery and deletion handlers use real HTTP/SDK, isolated grants, and fai
     if(req.method==='POST'&&url.pathname==='/auth/v1/token') {
      assert.equal(url.searchParams.get('grant_type'),'password');
      assert.equal(input.email,owner.email); // request body user ID/email is never trusted
+     res.setHeader('X-Supabase-Api-Version','2024-01-01');
+     if (!validCaptchaTokens.delete(input.gotrue_meta_security?.captcha_token)) return send(400,{code:'captcha_failed',msg:'CAPTCHA verification failed'});
      if(input.password!=='synthetic-correct-password') return send(400,{error:'invalid_grant',error_description:'Invalid login credentials'});
      return send(200,{access_token:jwt,token_type:'bearer',expires_in:3600,refresh_token:'synthetic-refresh-token',user:authUser});
     }
@@ -558,17 +572,22 @@ test('recovery and deletion handlers use real HTTP/SDK, isolated grants, and fai
    assert.equal((await invoke('complete-password-reset',updateFailure)).status,400); // grant stays consumed
    calls.length=0;
    assert.equal((await invoke('delete-account',{password:'synthetic-correct-password'},'invalid-token')).status,401);
-   assert.equal((await invoke('delete-account',{password:'wrong'},jwt)).status,403);
+   const missingCaptcha=await invoke('delete-account',{password:'synthetic-correct-password'},jwt);
+   assert.equal(missingCaptcha.status,403);
+   assert.match(missingCaptcha.body.error,/security check/i);
+   assert.equal((await invoke('delete-account',{password:'synthetic-correct-password',captchaToken:'invalid-token'},jwt)).status,403);
+   assert.equal((await invoke('delete-account',{password:'wrong',captchaToken:'wrong-password-token'},jwt)).status,403);
+   assert.equal((await invoke('delete-account',{password:'synthetic-correct-password',captchaToken:'wrong-password-token'},jwt)).status,403);
    assert.deepEqual(calls,[]);
    failRevoke=true;
-   assert.equal((await invoke('delete-account',{password:'synthetic-correct-password',user_id:crypto.randomUUID(),email:'other@example.test'},jwt)).status,503);
+   assert.equal((await invoke('delete-account',{password:'synthetic-correct-password',captchaToken:'revoke-token',user_id:crypto.randomUUID(),email:'other@example.test'},jwt)).status,503);
    assert.deepEqual(calls,['freeze','revoke']);
    await role('authenticated',owner.id);assert.equal((await sql('SELECT id FROM messages')).length,0);
    failRevoke=false;failDelete=true;calls.length=0;
-   assert.equal((await invoke('delete-account',{password:'synthetic-correct-password'},jwt)).status,503);
+   assert.equal((await invoke('delete-account',{password:'synthetic-correct-password',captchaToken:'delete-token'},jwt)).status,503);
    assert.deepEqual(calls,['freeze','revoke','delete']);
    failDelete=false;calls.length=0;
-   assert.equal((await invoke('delete-account',{password:'synthetic-correct-password'},jwt)).status,200);
+   assert.equal((await invoke('delete-account',{password:'synthetic-correct-password',captchaToken:'retry-token'},jwt)).status,200);
    assert.deepEqual(calls,['freeze','revoke','delete']);
    await db.exec('RESET ROLE');assert.equal(await scalar('SELECT count(*)::int FROM profiles WHERE id=$1',[owner.id]),0);
   }finally{

@@ -110,6 +110,228 @@ async function complete(f, outcome = 'delivered') {
   return scalar('SELECT complete_stage_3_outcome($1,$2)', [f.event, outcome]);
 }
 
+async function reminderMember() {
+  const owner = await user();
+  const [caregiver] = await addCaregivers(owner, 1);
+  await role('authenticated', owner);
+  await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [owner]);
+  await db.exec('RESET ROLE');
+  await sql("UPDATE check_ins SET checked_in_at=now()-interval '5 days' WHERE user_id=$1", [owner]);
+  await sql('UPDATE profiles SET monitoring_enabled=true, name=$2 WHERE id=$1', [owner, 'Test member']);
+  const [profile] = await sql(`SELECT p.check_in_frequency_days, p.reminder_time::text,
+    p.time_zone, p.grace_period_hours,
+    (SELECT max(checked_in_at)::text FROM check_ins WHERE user_id=p.id) AS last_check_in
+    FROM profiles p WHERE p.id=$1`, [owner]);
+  return { owner, caregiver, profile };
+}
+
+async function advanceReminder(member, previous = null) {
+  await role();
+  const profile = member.profile;
+  return scalar('SELECT advance_member_reminder($1,$2,$3,$4,$5,$6,$7,$8)', [
+    member.owner, previous, profile.last_check_in, profile.last_check_in,
+    profile.check_in_frequency_days, profile.reminder_time, profile.time_zone, profile.grace_period_hours,
+  ]);
+}
+
+async function ageEvent(eventId) {
+  await db.exec('RESET ROLE');
+  await sql("UPDATE escalation_events SET created_at=now()-interval '25 hours' WHERE id=$1", [eventId]);
+  await role();
+}
+
+async function registerTestPush(owner, label) {
+  const token = `ExpoPushToken[${label}]`;
+  await role('authenticated', owner);
+  await sql('SELECT register_push_token($1,$2)', [token, 'android']);
+  const id = await scalar('SELECT id FROM push_tokens WHERE token=$1', [token]);
+  await role();
+  return { token, id };
+}
+
+test('reminders progress without a token, preserve grace windows, and atomically open the caregiver roster', async () => {
+  const member = await reminderMember();
+  await role('authenticated', member.owner);
+  await assert.rejects(sql('SELECT claim_escalation_push_work(1)'), /permission denied/);
+  await assert.rejects(sql('SELECT * FROM pebble_private.escalation_push_deliveries'), /permission denied/);
+
+  const first = await advanceReminder(member);
+  assert.ok(first);
+  assert.equal(await advanceReminder(member), null);
+  assert.equal(await advanceReminder(member, first), null);
+  assert.deepEqual(await sql('SELECT * FROM claim_escalation_push_work(10)'), []);
+  await db.exec('RESET ROLE');
+  assert.equal(await scalar('SELECT first_missing_token_at IS NOT NULL FROM pebble_private.escalation_push_recipients WHERE event_id=$1', [first]), true);
+
+  await ageEvent(first);
+  const second = await advanceReminder(member, first);
+  assert.ok(second);
+  assert.equal(await advanceReminder(member, first), null);
+  assert.equal(await scalar('SELECT open_welfare_check_with_push($1)', [second]), null);
+  assert.deepEqual(await sql('SELECT * FROM claim_escalation_push_work(10)'), []);
+  await db.exec('RESET ROLE');
+  assert.equal(await scalar('SELECT first_missing_token_at IS NOT NULL FROM pebble_private.escalation_push_recipients WHERE event_id=$1', [second]), true);
+
+  await ageEvent(second);
+  // Keep the synthetic Stage 1 before Stage 2.
+  await db.exec('RESET ROLE');
+  await sql("UPDATE escalation_events SET created_at=now()-interval '50 hours' WHERE id=$1", [first]);
+  await role();
+  const welfare = await scalar('SELECT open_welfare_check_with_push($1)', [second]);
+  assert.ok(welfare);
+  assert.equal(await scalar('SELECT open_welfare_check_with_push($1)', [second]), null);
+  assert.equal(await scalar('SELECT count(*)::int FROM caregiver_confirmations WHERE escalation_event_id=$1', [welfare]), 1);
+  await db.exec('RESET ROLE');
+  assert.equal(await scalar('SELECT recipient_id FROM pebble_private.escalation_push_recipients WHERE event_id=$1', [welfare]), member.caregiver);
+  assert.deepEqual((await sql('SELECT stage FROM escalation_events WHERE user_id=$1 ORDER BY created_at', [member.owner])).map(row => row.stage),
+    ['stage_1', 'stage_2', 'stage_3']);
+
+  const registration = await registerTestPush(member.caregiver, 'welfare-without-member-push');
+  const pushRequests = [];
+  const worker = await loadPushWorker(async (url, options) => {
+    assert.ok(url.endsWith('/send'));
+    pushRequests.push(JSON.parse(options.body));
+    return Response.json({ data: { status: 'ok', id: 'synthetic-welfare-ticket' } });
+  });
+  await worker.processEscalationPushes(worker.supabase);
+  assert.equal(pushRequests.length, 1);
+  assert.equal(pushRequests[0].to, registration.token);
+  assert.match(pushRequests[0].body, /Test member/);
+  assert.deepEqual(pushRequests[0].data, { url: `peartap://welfare-check/${member.owner}` });
+
+  await role('authenticated', member.owner);
+  await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [member.owner]);
+  assert.equal(await advanceReminder(member), null, 'the old overdue snapshot cannot reopen monitoring');
+});
+
+async function loadPushWorker(fetchExpo) {
+  const require = createRequire(import.meta.url);
+  const ts = require('typescript');
+  let source = await readFile(new URL('../supabase/functions/check-missed-checkins/index.ts', import.meta.url), 'utf8');
+  source = source.replace(/^import .*$/gm, '') + '\nexport { processEscalationPushes, processPushWork };';
+  const output = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const sandbox = {
+    exports: {}, Deno: { serve() {}, env: { get() {} } },
+    console: { log() {}, warn() {}, error() {} }, AbortSignal,
+    fetch: fetchExpo,
+  };
+  vm.runInNewContext(output, sandbox);
+
+  // Exercise the actual queue functions using the same scalar/row result
+  // shapes as PostgREST, without making a real provider or network request.
+  const supabase = {
+    rpc(name, params) {
+      assert.ok(['claim_escalation_push_work', 'escalation_push_destination', 'complete_escalation_push_work'].includes(name));
+      const entries = Object.entries(params);
+      const result = async () => {
+        const rows = await sql(`SELECT * FROM ${name}(${entries.map(([k], i) => `${k} => $${i + 1}`).join(',')})`,
+          entries.map(([, value]) => value));
+        return { data: name === 'complete_escalation_push_work' ? rows[0][name] : rows, error: null };
+      };
+      return {
+        then(resolve, reject) { return result().then(resolve, reject); },
+        async maybeSingle() {
+          const response = await result();
+          return { data: response.data[0] ?? null, error: null };
+        },
+      };
+    },
+  };
+  return { ...sandbox.exports, supabase };
+}
+
+test('push work retries temporary failures, records receipts, and invalidates only the matching registration', async () => {
+  const member = await reminderMember();
+  const transient = await registerTestPush(member.owner, 'retry');
+  const invalid = await registerTestPush(member.owner, 'invalid');
+  const accepted = await registerTestPush(member.owner, 'accepted');
+  const first = await advanceReminder(member);
+  assert.ok(first);
+  const requests = [];
+  let rejectTransient = true;
+  let receiptPending = true;
+  const worker = await loadPushWorker(async (url, options) => {
+    const body = JSON.parse(options.body);
+    requests.push({ url, body });
+    if (url.endsWith('/send')) {
+      assert.equal(body.title, 'Are you okay?');
+      if (body.to === transient.token && rejectTransient) return new Response('{}', { status: 429 });
+      if (body.to === invalid.token) return Response.json({ data: { status: 'error', details: { error: 'DeviceNotRegistered' } } });
+      const id = body.to === accepted.token ? 'ticket-accepted' : 'ticket-retry';
+      return Response.json({ data: { status: 'ok', id } });
+    }
+    assert.ok(url.endsWith('/getReceipts'));
+    const [id] = body.ids;
+    if (id === 'ticket-retry') return Response.json({ data: { [id]: { status: 'error', details: { error: 'DeviceNotRegistered' } } } });
+    return Response.json({ data: receiptPending ? {} : { [id]: { status: 'ok' } } });
+  });
+  const run = async () => { await role(); await worker.processEscalationPushes(worker.supabase); };
+  const forceDue = async () => {
+    await db.exec('RESET ROLE');
+    await sql("UPDATE pebble_private.escalation_push_deliveries SET next_attempt_at=now() WHERE event_id=$1", [first]);
+  };
+  const status = async id => {
+    await db.exec('RESET ROLE');
+    return (await sql('SELECT status, attempts, ticket_id, error_code FROM pebble_private.escalation_push_deliveries WHERE event_id=$1 AND registration_id=$2', [first, id]))[0];
+  };
+
+  await run();
+  assert.equal(requests.length, 3);
+  assert.deepEqual(await status(transient.id), { status: 'pending', attempts: 1, ticket_id: null, error_code: 'HTTP_429' });
+  assert.equal((await status(accepted.id)).status, 'receipt_pending');
+  assert.equal((await status(invalid.id)).error_code, 'DeviceNotRegistered');
+  assert.equal(await scalar('SELECT invalidated_registration_at=created_at FROM push_tokens WHERE id=$1', [invalid.id]), true);
+  await run();
+  assert.equal(requests.length, 3, 'immediate cron retry does not send again');
+
+  rejectTransient = false;
+  await forceDue();
+  await run();
+  assert.equal((await status(transient.id)).status, 'receipt_pending');
+  assert.equal((await status(accepted.id)).error_code, 'ReceiptPending');
+
+  // A late error receipt must leave a freshly renewed registration eligible.
+  await db.exec('RESET ROLE');
+  await sql("UPDATE push_tokens SET created_at=clock_timestamp()+interval '1 second' WHERE id=$1", [transient.id]);
+  receiptPending = false;
+  await forceDue();
+  await run();
+  assert.equal((await status(accepted.id)).status, 'provider_accepted');
+  assert.equal((await status(transient.id)).error_code, 'DeviceNotRegistered');
+  assert.equal(await scalar('SELECT invalidated_registration_at IS NULL FROM push_tokens WHERE id=$1', [transient.id]), true);
+
+  // The same owner can register again. The invalid registration keeps its
+  // database ownership and is never transferred by the receipt processor.
+  await role('authenticated', member.owner);
+  await sql('SELECT register_push_token($1,$2)', [invalid.token, 'android']);
+  await run();
+  assert.equal((await status(transient.id)).status, 'receipt_pending');
+  assert.equal(requests.filter(req => req.url.endsWith('/send') && req.body.to === accepted.token).length, 1);
+  assert.equal(await scalar('SELECT user_id FROM push_tokens WHERE id=$1', [invalid.id]), member.owner);
+
+  // Close this cycle so later tests cannot pick up due send work.
+  await role('authenticated', member.owner);
+  await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [member.owner]);
+});
+
+test('overlapping claims and a check-in after claiming suppress duplicate or stale notifications', async () => {
+  const member = await reminderMember();
+  const registration = await registerTestPush(member.owner, 'stale');
+  const first = await advanceReminder(member);
+  const work = await sql('SELECT * FROM claim_escalation_push_work(10)');
+  assert.equal(work.length, 1);
+  assert.deepEqual(await sql('SELECT * FROM claim_escalation_push_work(10)'), []);
+  await role('authenticated', member.owner);
+  await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [member.owner]);
+  await role();
+  const worker = await loadPushWorker(() => { assert.fail('stale notification may not contact Expo'); });
+  await worker.processPushWork(worker.supabase, work[0]);
+  await db.exec('RESET ROLE');
+  assert.equal(await scalar('SELECT error_code FROM pebble_private.escalation_push_deliveries WHERE event_id=$1 AND registration_id=$2', [first, registration.id]), 'StaleDestination');
+});
+
 test('legacy timing stays at zero; new selection derives only 0 or 48 on the server', async () => {
   assert.equal(await scalar('SELECT delivery_delay_hours FROM messages WHERE id=$1', [legacyMessage]), 0);
   const f = await fixture({ delays: ['full_plan', 'longer_wait'] });
@@ -453,7 +675,8 @@ test('worker sends scheduled messages and reminders through Resend with safe ret
           const name = path.slice(4);
           assert.ok([
             'claim_stage_3_outcome', 'complete_stage_3_outcome', 'claim_scheduled_message',
-            'open_welfare_check', 'claim_welfare_check_email', 'complete_welfare_check_email',
+            'advance_member_reminder',
+            'open_welfare_check_with_push', 'claim_welfare_check_email', 'complete_welfare_check_email',
             'list_due_invitation_reminders', 'claim_invitation_reminder', 'complete_invitation_reminder',
           ].includes(name));
           if (name === 'complete_welfare_check_email' && welfareCompletionFailure) {
@@ -509,6 +732,7 @@ test('worker sends scheduled messages and reminders through Resend with safe ret
         Deno:{serve(){},env:{get(){}}},fetch: (url, options) => {
           // All email requests still use real HTTP via the simulation proxy.
           // Failure injection selects a separate modeled endpoint response.
+          assert.ok(url.startsWith('https://api.resend.com/'), 'Unmodeled provider call');
           if (url === 'https://api.resend.com/emails' && providerFailure) {
             options = {...options, headers:{...options.headers,'x-test-provider-failure':'true'}};
           }
@@ -556,6 +780,36 @@ test('worker sends scheduled messages and reminders through Resend with safe ret
 
       const reset = await fetch('https://api.resend.com/__test/reset', { method: 'POST' });
       assert.ok(reset.ok);
+
+      // The worker's normal state machine advances even without push
+      // registrations, eventually dispatching the existing welfare email.
+      const noPush = await reminderMember();
+      const overdue = {
+        user_id: noPush.owner,
+        name: 'Test member',
+        ...noPush.profile,
+        due_at: noPush.profile.last_check_in,
+      };
+      const runNoPush = () => sandbox.exports.processOverdueUser(client, overdue,
+        'synthetic-resend-key', welfareSender, null);
+      assert.equal(await runNoPush(), true);
+      assert.equal(await runNoPush(), false);
+      const first = await scalar("SELECT id FROM escalation_events WHERE user_id=$1 AND stage='stage_1'", [noPush.owner]);
+      await ageEvent(first);
+      assert.equal(await runNoPush(), true);
+      assert.equal(await runNoPush(), false);
+      const second = await scalar("SELECT id FROM escalation_events WHERE user_id=$1 AND stage='stage_2'", [noPush.owner]);
+      await ageEvent(second);
+      assert.equal(await runNoPush(), true);
+      assert.equal((await stats()).uniqueEmails, 1);
+      const noPushEmails = (await (await fetch('https://api.resend.com/__test/emails')).json()).emails;
+      assert.equal(noPushEmails[0].subject, 'PearTap welfare check requested');
+      assert.deepEqual(noPushEmails[0].to, [`${noPush.caregiver}@example.test`]);
+      await role('authenticated', noPush.owner);
+      await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [noPush.owner]);
+      await role();
+      assert.ok((await fetch('https://api.resend.com/__test/reset', { method: 'POST' })).ok);
+
       const welfare = await welfareFixture();
       const member = { user_id: welfare.owner, name: 'Test member' };
       providerFailure = true;

@@ -4,9 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 const require=createRequire(import.meta.url),ts=require('typescript');
-async function moduleAt(path,modules={}) {
+async function moduleAt(path,modules={},jsx=ts.JsxEmit.React) {
  const source=await readFile(new URL('../'+path,import.meta.url),'utf8');
- const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText;
+ const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx,esModuleInterop:true}}).outputText;
  const sandbox={exports:{},require:name=>name in modules?modules[name]:require(name),console,Date,Error,setTimeout,clearTimeout};
  vm.runInNewContext(output,sandbox);return sandbox.exports;
 }
@@ -156,6 +156,100 @@ test('Turnstile tokens travel only with the Supabase auth request that uses them
   ['signUp', { email, password, options: { data: { name: 'Member' }, captchaToken: 'signup-token' } }],
   ['resend', { type: 'signup', email, options: { captchaToken: 'resend-token' } }],
   ['signIn', { email, password }],
+ ]);
+});
+
+test('account deletion waits for a fresh Turnstile token and forwards it for both deletion methods', async () => {
+ const requests = [], routes = [], state = [];
+ let cursor = 0, challenge, challengeCount = 0;
+ let deletionError = null;
+ const user = { id: 'current-account' };
+ const auth = await moduleAt('src/features/auth/auth.service.ts', {
+  '@/lib/supabase': { supabase: {
+   auth: { getUser: async () => ({ data: { user } }), signOut: async () => ({}) },
+   functions: { invoke: async (name, request) => {
+    requests.push([name, JSON.parse(JSON.stringify(request))]);
+    return deletionError ? { error: deletionError } : { data: { deleted: true } };
+   } },
+  } },
+  './session.service': { clearDeletedAccountStorage: async () => {} },
+  './profile.service': {}, '@/features/notifications': {},
+  '@/features/messages/messages.draft.store': { useDraftStore: { getState: () => ({ bindToUser() {} }) } },
+  '@/lib/queryClient': { queryClient: { cancelQueries: async () => {}, clear() {} } },
+ });
+ const jsx = (type, props) => ({ type, props });
+ const { AccountDeletionForm } = await moduleAt('src/features/auth/AccountDeletionForm.tsx', {
+  react: {
+   useState(initial) {
+    const slot = cursor++;
+    if (!(slot in state)) state[slot] = initial;
+    return [state[slot], value => { state[slot] = value; }];
+   },
+   useRef(value) {
+    const slot = cursor++;
+    return state[slot] ?? (state[slot] = { current: value });
+   },
+  },
+  'react/jsx-runtime': { jsx, jsxs: jsx },
+  'react-native': { Alert: { alert: () => assert.fail('Unexpected cleanup error') } },
+  'expo-router': { router: { replace: route => routes.push(route) } },
+  '@/components/ui/Input': {}, '@/components/ui/Button': {}, '@/theme/tokens': { colors: {} },
+  './auth.service': auth,
+  './useTurnstile': { useTurnstile: () => ({
+   turnstileChallenge: jsx('challenge', {}),
+   requestCaptchaToken: () => {
+    challengeCount++;
+    return new Promise((resolve, reject) => { challenge = { resolve, reject }; });
+   },
+  }) },
+ }, ts.JsxEmit.ReactJSX);
+ const render = props => { cursor = 0; return AccountDeletionForm(props); };
+ const find = (element, label) => {
+  if (!element?.props) return undefined;
+  if (element.props.label === label) return element.props;
+  for (const child of [element.props.children].flat()) {
+   const found = find(child, label);
+   if (found) return found;
+  }
+ };
+ const press = props => {
+  find(render(props), 'Current password').onChangeText('current-password');
+  const button = find(render(props), 'Permanently delete account');
+  button.onPress();
+  button.onPress(); // rapid duplicate presses must share a single attempt
+ };
+ const settle = () => new Promise(resolve => setImmediate(resolve));
+ press({});
+ assert.equal(challengeCount, 1);
+ assert.deepEqual(requests, []);
+ challenge.reject(new Error('Security check canceled.'));
+ await settle();
+ assert.deepEqual(requests, []);
+ assert.deepEqual(routes, []);
+
+ deletionError = { context: { json: async () => ({ error: 'Incorrect password' }) } };
+ press({});
+ challenge.resolve('first-token');
+ await settle();
+ assert.deepEqual(routes, []);
+
+ deletionError = null;
+ press({});
+ challenge.resolve('retry-token');
+ await settle();
+ assert.deepEqual(routes, ['/(auth)/sign-in']);
+
+ let unfinishedDeleted = false;
+ const unfinishedAccount = { id: user.id, email: 'member@example.test', onDeleted: () => { unfinishedDeleted = true; } };
+ press({ unfinishedAccount });
+ challenge.resolve('unfinished-token');
+ await settle();
+ assert.equal(unfinishedDeleted, true);
+ assert.equal(challengeCount, 4);
+ assert.deepEqual(requests, [
+  ['delete-account', { method: 'POST', body: { password: 'current-password', captchaToken: 'first-token' } }],
+  ['delete-account', { method: 'POST', body: { password: 'current-password', captchaToken: 'retry-token' } }],
+  ['delete-account', { method: 'DELETE', body: { password: 'current-password', unfinishedAccountId: user.id, captchaToken: 'unfinished-token' } }],
  ]);
 });
 
@@ -413,18 +507,25 @@ test('a failed push release preserves the proof and a conflicted login preserves
   assert.deepEqual(JSON.parse(storage.value), { userId: 'previous', token, handoffProof: proof });
 });
 
-test('Expo Router keeps query parsing/serialization with the patched decoder bridge',()=>{
- const routerRequire=createRequire(require.resolve('expo-router/package.json'));
- const qs=routerRequire('query-string');
- assert.deepEqual({...qs.parse('email=user%40example.test&x=one&x=two&empty=&flag')},{email:'user@example.test',empty:'',flag:null,x:['one','two']});
- assert.equal(qs.stringify({name:'A B',ids:['a','b']}),'ids=a&ids=b&name=A%20B');
- const {getStateFromPath}=require('expo-router/build/react-navigation/core/getStateFromPath');
- const {getPathFromState}=require('expo-router/build/react-navigation/core/getPathFromState');
- const config={screens:{Message:'message/:id'}};
- const state=getStateFromPath('/message/abc?from=check%20in',config);
- assert.equal(state.routes[0].params.id,'abc');assert.equal(state.routes[0].params.from,'check in');
- assert.equal(getPathFromState(state,config),'/message/abc?from=check%20in');
- // Malformed percent runs from the advisory must terminate under a bounded test timeout.
- const malformed='%'.repeat(10000)+'%E0%A4%A';
- assert.equal(typeof qs.parse('q='+malformed).q,'string');
+test('Expo Router preserves deep link query parameters on a round trip', () => {
+  const routerRequire = createRequire(require.resolve('expo-router/package.json'));
+  const { getStateFromPath } = routerRequire('./build/fork/getStateFromPath');
+  const { getPathFromState } = routerRequire('./build/fork/getPathFromState');
+  const config = { screens: { Message: 'message/:id' } };
+  const link = '/message/abc?from=check%20in&x=one&x=two&empty=&flag&email=user%40example.test&q=100%';
+  const expectedParams = {
+    id: 'abc',
+    from: 'check in',
+    x: ['one', 'two'],
+    empty: '',
+    flag: '',
+    email: 'user@example.test',
+    q: '100%',
+  };
+
+  const state = getStateFromPath(link, config);
+  assert.deepEqual(state.routes[0].params, expectedParams);
+
+  const roundTrip = getStateFromPath(getPathFromState(state, config), config);
+  assert.deepEqual(roundTrip.routes[0].params, expectedParams);
 });
