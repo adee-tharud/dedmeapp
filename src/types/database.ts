@@ -202,6 +202,8 @@ export interface Database {
           token: string;
           platform: 'ios' | 'android';
           created_at: string;
+          /** Server-side invalidation applies only to this registration timestamp. */
+          invalidated_registration_at: string | null;
         };
         Insert: {
           id?: string;
