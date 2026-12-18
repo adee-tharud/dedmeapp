@@ -255,6 +255,7 @@ export interface Database {
 
     Views: Record<string, never>;
     Functions: {
+      secret_message_vault_allowed: { Args: never; Returns: boolean };
       safety_session_allowed: { Args: never; Returns: boolean };
       caregiver_welfare_status: {
         Args: { p_monitored_user_id?: string; p_escalation_event_id?: string };

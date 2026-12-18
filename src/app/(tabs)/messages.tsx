@@ -1,3 +1,5 @@
+import { lockVault } from '@/features/messages/vault.service';
+import { VaultGate } from '@/components/messages/VaultGate';
 /**
  * Secret Messages list screen.
  *
@@ -15,7 +17,6 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
-  Alert,
 } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -58,6 +59,10 @@ function avatarColors(index: number): { bg: string; text: string } {
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function MessagesScreen() {
+  return <VaultGate route="list"><MessagesScreenContent /></VaultGate>;
+}
+
+function MessagesScreenContent() {
   const { user } = useAuth();
   const userId = user?.id ?? '';
 
@@ -71,13 +76,6 @@ export default function MessagesScreen() {
   const atCapacity = countKnown && messageCount.data >= ACCOUNT_LIMITS.secretMessages;
   const canCreate = countKnown && !messageCount.isFetching && !atCapacity && !isLoading && !isError;
 
-  const handleSecurityInfo = () => {
-    Alert.alert(
-      'Message privacy',
-      'Your messages are encrypted before storage. If an authorized release is triggered, the delivery service decrypts and sends them to the recipients you chose.',
-      [{ text: 'OK' }],
-    );
-  };
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -93,9 +91,9 @@ export default function MessagesScreen() {
 
           <TouchableOpacity
             style={styles.lockBtn}
-            onPress={handleSecurityInfo}
+            onPress={lockVault}
             activeOpacity={0.8}
-            accessibilityLabel="Message privacy information"
+            accessibilityLabel="Lock Secret Message vault"
             accessibilityRole="button"
           >
             <Ionicons name="lock-closed-outline" size={20} color={colors.brand[900]} />

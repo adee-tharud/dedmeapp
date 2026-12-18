@@ -19,6 +19,7 @@ import { queryClient } from '@/lib/queryClient';
 import { useRegisterPushToken } from '@/features/notifications';
 import { getAuthRedirect } from '@/features/auth/navigation.utils';
 import { caregiverKeys } from '@/features/contacts/caregivers.hooks';
+import { VaultProvider } from '@/features/messages/VaultProvider';
 import { welfareCheckKeys } from '@/features/welfare-check/welfare-check.hooks';
 
 // Prevent native splash screen from hiding until auth hydration completes
@@ -139,6 +140,7 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="invite-caregiver" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings/rhythm" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="settings/vault-pin" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings/privacy" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="safety-plan" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="welfare-check/[userId]" options={{ animation: 'slide_from_right' }} />
@@ -163,7 +165,9 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <RootNavigator />
+        <VaultProvider>
+          <RootNavigator />
+        </VaultProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

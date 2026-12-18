@@ -1,3 +1,4 @@
+import { fixturePinHash, fixtureVaultHeader, tokenHash } from './vault-fixtures.mjs';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { readFile, readdir } from 'node:fs/promises';
@@ -7,7 +8,7 @@ const db = new PGlite();
 after(() => db.close());
 const sql = async (query, values = []) => (await db.query(query, values)).rows;
 const scalar = async (query, values = []) => Object.values((await sql(query, values))[0])[0];
-async function role(name = 'service_role', id = '', existingSession) {
+async function role(name = 'service_role', id = '', existingSession, unlockVault = true) {
   await db.exec('RESET ROLE');
   let sessionId = '';
   if (name === 'authenticated' && id) {
@@ -22,7 +23,8 @@ async function role(name = 'service_role', id = '', existingSession) {
       await sql(`INSERT INTO auth.sessions(id,user_id,created_at) SELECT $1,$2,${createdAt} WHERE EXISTS (SELECT 1 FROM auth.users WHERE id=$2)`, [sessionId,id]);
     }
   }
-  await db.exec(`SET request.jwt.claim.role = '${name}'; SET request.jwt.claim.sub = '${id}'; SET request.jwt.claim.session_id = '${sessionId}'; SET ROLE ${name};`);
+  const headers = name === 'authenticated' && id && unlockVault ? await fixtureVaultHeader(sql, id, sessionId) : '{}';
+  await db.exec(`SET request.headers = '${headers}'; SET request.jwt.claim.role = '${name}'; SET request.jwt.claim.sub = '${id}'; SET request.jwt.claim.session_id = '${sessionId}'; SET ROLE ${name};`);
   return sessionId;
 }
 await db.exec(`
@@ -857,4 +859,68 @@ test('losing the last caregiver blocks a scheduled send and the replacement gets
   await role();
   assert.equal(await scalar("SELECT claim_stage_3_outcome($1,'delivered')", [fresh]), true);
   assert.equal((await sql('SELECT * FROM claim_scheduled_message($1,$2)', [fresh,id])).length,1);
+});
+
+test('vault protects existing messages, restricts grants to the session, and leaves check-in and worker access available', async () => {
+  const owner = await user(), other = await user();
+  await role();
+  const id = await scalar("INSERT INTO messages(user_id,recipient_name,recipient_email,body) VALUES ($1,'Existing','recipient@example.test','legacy-ciphertext') RETURNING id", [owner.id]);
+  const session = await role('authenticated', owner.id, undefined, false);
+  const locked = async () => {
+    assert.equal(await scalar('SELECT secret_message_vault_allowed()'), false);
+    assert.deepEqual(await sql('SELECT id FROM messages WHERE id=$1', [id]), []);
+  };
+  await locked();
+  assert.deepEqual(await sql("UPDATE messages SET body='blocked' WHERE id=$1 RETURNING id", [id]), []);
+  assert.deepEqual(await sql('DELETE FROM messages WHERE id=$1 RETURNING id', [id]), []);
+  await assert.rejects(sql("INSERT INTO messages(user_id,recipient_name,recipient_email,body) VALUES ($1,'Blocked','recipient@example.test','blocked')",[owner.id]), /row-level security/);
+  await assert.rejects(sql("SELECT secret_message_vault_action($1,$2,'setup',$3,$3,$3)",[owner.id,session,fixturePinHash]), /permission denied/);
+  await assert.rejects(sql('SELECT * FROM pebble_private.secret_message_pin'), /permission denied/);
+  await assert.rejects(sql('SELECT * FROM pebble_private.secret_message_vault_grants'), /permission denied/);
+  await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [owner.id]);
+  const token = '1'.repeat(64), secondToken = '2'.repeat(64), resetToken = '3'.repeat(64);
+  async function action(action, forSession = session, pin = null, newPin = null, grant = token) {
+    await role();
+    return scalar('SELECT secret_message_vault_action($1,$2,$3,$4,$5,$6)', [owner.id, forSession, action, pin, newPin, tokenHash(grant)]);
+  }
+  async function useToken(userId, sessionId, value) {
+    await role('authenticated', userId, sessionId, false);
+    await sql("SELECT set_config('request.headers', $1, false)", [JSON.stringify({ 'x-vault-token': value })]);
+  }
+  assert.equal((await action('status')).enrolled, false);
+  assert.equal((await action('setup', session, null, fixturePinHash)).status, 'ok');
+  await useToken(owner.id, session, token);
+  assert.equal(await scalar('SELECT body FROM messages WHERE id=$1', [id]), 'legacy-ciphertext');
+  await useToken(owner.id, session, 'incorrect'); await locked();
+  const second = await role('authenticated', owner.id, undefined, false);
+  await useToken(owner.id, second, token); await locked();
+  const otherSession = await role('authenticated', other.id, undefined, false);
+  await useToken(other.id, otherSession, token); await locked();
+  assert.equal((await action('unlock', otherSession, fixturePinHash)).status, 'session_invalid');
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const result = await action('unlock', attempt % 2 ? session : second, 'b'.repeat(64));
+    assert.equal(result.status, attempt === 5 ? 'locked' : 'incorrect');
+  }
+  assert.equal((await action('unlock', second, fixturePinHash, null, secondToken)).status, 'locked');
+  await db.exec('RESET ROLE');
+  await sql("UPDATE pebble_private.secret_message_pin SET locked_until=now()-interval '1 second' WHERE user_id=$1", [owner.id]);
+  assert.equal((await action('unlock', second, fixturePinHash, null, secondToken)).status, 'ok');
+  await useToken(owner.id, second, secondToken);
+  assert.equal(await scalar('SELECT secret_message_vault_allowed()'), true);
+  const changedPin = 'c'.repeat(64);
+  assert.equal((await action('change', session, fixturePinHash, changedPin, resetToken)).status, 'ok');
+  await useToken(owner.id, second, secondToken); await locked();
+  await useToken(owner.id, session, token); await locked();
+  await useToken(owner.id, session, resetToken);
+  assert.equal(await scalar('SELECT body FROM messages WHERE id=$1',[id]), 'legacy-ciphertext');
+  assert.equal((await action('lock', session, null, null, resetToken)).status, 'ok');
+  await useToken(owner.id, session, resetToken); await locked();
+  assert.equal((await action('reset', session, null, fixturePinHash, token)).status, 'ok');
+  await useToken(owner.id, session, token);
+  assert.equal(await scalar('SELECT secret_message_vault_allowed()'), true);
+  await db.exec('RESET ROLE');
+  await sql("UPDATE pebble_private.secret_message_vault_grants SET expires_at=now()-interval '1 second' WHERE user_id=$1",[owner.id]);
+  await useToken(owner.id, session, token); await locked();
+  await role();
+  assert.equal(await scalar('SELECT body FROM messages WHERE id=$1',[id]), 'legacy-ciphertext');
 });

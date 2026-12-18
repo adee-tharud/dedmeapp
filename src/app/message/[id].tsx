@@ -1,3 +1,4 @@
+import { VaultGate } from '@/components/messages/VaultGate';
 /**
  * Message Detail screen — /message/[id]
  *
@@ -77,6 +78,10 @@ const STATUS_CONFIG: Record<
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function MessageDetailScreen() {
+  return <VaultGate route="detail"><MessageDetailScreenContent /></VaultGate>;
+}
+
+function MessageDetailScreenContent() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useAuth();
   const userId = user?.id ?? '';

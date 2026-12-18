@@ -77,6 +77,7 @@ export default function Step4Screen() {
   const handleSave = async (activate: boolean) => {
     if (!user || (activate && (!confirmed || !canActivate)) || submissionInFlight.current) return;
     submissionInFlight.current = true;
+    const generation = useDraftStore.getState().generation;
     try {
       const message = await saveAndActivate.mutateAsync({
         activate,
@@ -86,7 +87,7 @@ export default function Step4Screen() {
         body,
         timingType:     timing,
       });
-      if (useDraftStore.getState().ownerId !== user.id) return;
+      if (useDraftStore.getState().ownerId !== user.id || useDraftStore.getState().generation !== generation) return;
       reset(); // Clear only the submitting account's composer.
       if (activate) {
         router.replace('/message/new/step-5');

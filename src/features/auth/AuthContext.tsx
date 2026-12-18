@@ -28,6 +28,7 @@ import { getOnboardingStatus, syncProfileTimeZone, type OnboardingStatus } from 
 import { getCachedCheckIn, checkInKeys } from '@/features/checkin';
 import { queryClient } from '@/lib/queryClient';
 import { signOutWithPushHandoff } from '@/features/notifications';
+import { lockVault } from '@/features/messages/vault.service';
 import { useDraftStore } from '@/features/messages/messages.draft.store';
 
 interface AuthState {
@@ -113,6 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const current = (version: number) => mounted && version === revision;
 
     const clearPrivateState = () => {
+      lockVault();
       useDraftStore.getState().bindToUser(null);
       void queryClient.cancelQueries();
       queryClient.clear();

@@ -1,3 +1,4 @@
+import { VaultGate } from '@/components/messages/VaultGate';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Stack, router } from 'expo-router';
@@ -9,6 +10,10 @@ import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 
 export default function NewMessageLayout() {
+  return <VaultGate route="composer"><NewMessageLayoutContent /></VaultGate>;
+}
+
+function NewMessageLayoutContent() {
   const { user } = useAuth();
   const userId = user?.id ?? '';
   const count = useMessageCount(userId);

@@ -48,6 +48,14 @@ export default function PrivacySettingsScreen() {
           )}
         </View>
 
+        {userRole === 'user' && (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle} accessibilityRole="header">Secret Message Vault</Text>
+            <Text style={styles.body}>Protect your drafts and active messages with a four-digit PIN. Set, change or recover it here.</Text>
+            <Button label="Manage vault PIN" variant="outline" size="sm" onPress={() => router.push('/settings/vault-pin')} />
+          </View>
+        )}
+
         <View style={styles.card}>
           <Text style={styles.sectionTitle} accessibilityRole="header">Secret Message privacy</Text>
           <Text style={styles.body}>

@@ -563,6 +563,7 @@ test('a Stage 3 signal clears private state and locally signs out; a fresh sign-
   '@/features/checkin':{getCachedCheckIn:async()=>null,checkInKeys:{latest:id=>['checkins',id]}},
   '@/lib/queryClient':{queryClient:{clear(){cleared++;},cancelQueries:noop,setQueryData(){}}},
   '@/features/notifications':{signOutWithPushHandoff:(_id,signOut)=>signOut()},'@/features/messages/messages.draft.store':{useDraftStore:store},
+  '@/features/messages/vault.service':{lockVault:()=>store.getState().reset()},
  });
  auth.AuthProvider({children:null});const cleanup=effects[0]();
  const flush=()=>new Promise(resolve=>setTimeout(resolve,10));
@@ -594,6 +595,7 @@ test('auth callback releases the SDK lock and ignores old account reads after a 
   './profile.service':{getOnboardingStatus:id=>id==='a'?new Promise(resolve=>{resolveOld=resolve;}):Promise.resolve('complete'),syncProfileTimeZone:noop},
   '@/features/checkin':{getCachedCheckIn:async()=>null,checkInKeys:{latest:id=>['checkins',id]}},'@/lib/queryClient':{queryClient:{clear(){},cancelQueries:noop,setQueryData(){}}},
   '@/features/notifications':{signOutWithPushHandoff:(_id,signOut)=>signOut()},'@/features/messages/messages.draft.store':{useDraftStore:store},
+  '@/features/messages/vault.service':{lockVault:()=>store.getState().reset()},
  });
  auth.AuthProvider({children:null});const cleanup=effects[0]();
  assert.equal(listener('SIGNED_IN',{user:{id:'a'}}),undefined);

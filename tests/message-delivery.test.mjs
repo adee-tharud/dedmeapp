@@ -1,3 +1,4 @@
+import { fixtureVaultHeader } from './vault-fixtures.mjs';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { readdir, readFile } from 'node:fs/promises';
@@ -38,7 +39,7 @@ for (const file of (await readdir(migrationsDir)).sort()) {
 }
 const sql = async (query, params = []) => (await db.query(query, params)).rows;
 const scalar = async (query, params = []) => Object.values((await sql(query, params))[0])[0];
-async function role(name = 'service_role', id = '', existingSession) {
+async function role(name = 'service_role', id = '', existingSession, unlockVault = true) {
   await db.exec('RESET ROLE');
   let sessionId = '';
   if (name === 'authenticated' && id) {
@@ -53,7 +54,8 @@ async function role(name = 'service_role', id = '', existingSession) {
       await sql(`INSERT INTO auth.sessions(id,user_id,created_at) SELECT $1,$2,${createdAt} WHERE EXISTS (SELECT 1 FROM auth.users WHERE id=$2)`, [sessionId,id]);
     }
   }
-  await db.exec(`SET request.jwt.claim.role = '${name}'; SET request.jwt.claim.sub = '${id}'; SET request.jwt.claim.session_id = '${sessionId}'; SET ROLE ${name};`);
+  const headers = name === 'authenticated' && id && unlockVault ? await fixtureVaultHeader(sql, id, sessionId) : '{}';
+  await db.exec(`SET request.headers = '${headers}'; SET request.jwt.claim.role = '${name}'; SET request.jwt.claim.sub = '${id}'; SET request.jwt.claim.session_id = '${sessionId}'; SET ROLE ${name};`);
   return sessionId;
 }
 async function user() {
@@ -64,6 +66,10 @@ async function user() {
   return id;
 }
 async function message(owner, timing = 'full_plan') {
+  await db.exec('RESET ROLE');
+  if (await scalar("SELECT to_regclass('pebble_private.secret_message_pin') IS NOT NULL")) {
+    await sql('UPDATE profiles SET monitoring_enabled=true WHERE id=$1', [owner]);
+  }
   await role('authenticated', owner);
   const id = await scalar(`INSERT INTO messages(user_id,recipient_name,recipient_email,body,timing_type)
     VALUES ($1,'Test recipient','recipient@example.test','synthetic-ciphertext',$2) RETURNING id`, [owner, timing]);
