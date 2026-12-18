@@ -4,11 +4,11 @@ import {
   TouchableOpacity,
   Text,
   StyleSheet,
-  ActivityIndicator,
   ViewStyle,
   TextStyle,
   StyleProp,
 } from 'react-native';
+import { ButtonSpinner } from './ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 
 interface ButtonProps {
@@ -65,29 +65,28 @@ export function Button({
         style,
       ]}
       accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
     >
-      {loading ? (
-        <ActivityIndicator color={indicatorColor} />
-      ) : (
-        <View style={styles.contentRow}>
-          {leftIcon && <View style={styles.iconSlot}>{leftIcon}</View>}
-          <Text
-            style={[
-              styles.label,
-              size === 'sm' && styles.labelSm,
-              size === 'lg' && styles.labelLg,
-              isPrimary && styles.labelPrimary,
-              isCaregiver && styles.labelCaregiver,
-              isOutline && styles.labelOutline,
-              isDanger && styles.labelDanger,
-              textStyle,
-            ]}
-          >
-            {label}
-          </Text>
-          {rightIcon && <View style={styles.iconSlot}>{rightIcon}</View>}
-        </View>
-      )}
+      <View style={[styles.contentRow, loading && styles.hidden]} aria-hidden={loading}>
+        {leftIcon && <View style={styles.iconSlot}>{leftIcon}</View>}
+        <Text
+          style={[
+            styles.label,
+            size === 'sm' && styles.labelSm,
+            size === 'lg' && styles.labelLg,
+            isPrimary && styles.labelPrimary,
+            isCaregiver && styles.labelCaregiver,
+            isOutline && styles.labelOutline,
+            isDanger && styles.labelDanger,
+            textStyle,
+          ]}
+        >
+          {label}
+        </Text>
+        {rightIcon && <View style={styles.iconSlot}>{rightIcon}</View>}
+      </View>
+      {loading && <ButtonSpinner color={indicatorColor} overlay />}
     </TouchableOpacity>
   );
 }
@@ -114,6 +113,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing[2],
   },
+  hidden: { opacity: 0 },
   iconSlot: {
     alignItems: 'center',
     justifyContent: 'center',

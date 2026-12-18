@@ -22,6 +22,8 @@ try:
 CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;
 CREATE SCHEMA auth;
 CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,email_confirmed_at timestamptz DEFAULT now(),raw_user_meta_data jsonb DEFAULT '{}'::jsonb);
+CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,created_at timestamptz NOT NULL DEFAULT clock_timestamp());
+CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT jsonb_build_object('session_id',nullif(current_setting('request.jwt.claim.session_id',true),'')) $$;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.role',true),'') $$;
 GRANT USAGE ON SCHEMA public,auth TO anon,authenticated,service_role;
@@ -72,7 +74,10 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon,authent
     )
 
     def as_account(account_id, sql):
-        return f"SET request.jwt.claim.sub='{account_id}'; SET ROLE authenticated; {sql}"
+        session_id = str(uuid.uuid4())
+        return (f"INSERT INTO auth.sessions(id,user_id) VALUES('{session_id}','{account_id}'); "
+                f"SET request.jwt.claim.sub='{account_id}'; SET request.jwt.claim.role='authenticated'; "
+                f"SET request.jwt.claim.session_id='{session_id}'; SET ROLE authenticated; {sql}")
 
     def register(account_id):
         return as_account(account_id, f"SELECT public.register_push_token('{token}','ios','{account_id}','{proof}');")
@@ -216,6 +221,32 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon,authent
                  f" ON e.user_id=c.user_id WHERE e.id='{second}' GROUP BY e.created_at") == 't'
     assert query(claim_statement).splitlines()[-1] == '0'
 
+    # An old member session that tries to check in during the Stage 3 commit
+    # must wait on the safety lock, then be rejected by the new auth boundary.
+    safety_member, safety_caregiver, safety_session = (str(uuid.uuid4()) for _ in range(3))
+    query(f"INSERT INTO auth.users(id,email) VALUES('{safety_member}','safety-member@example.test'),"
+          f"('{safety_caregiver}','safety-caregiver@example.test'); "
+          f"UPDATE profiles SET onboarding_completed_at=now(),monitoring_enabled=true WHERE id='{safety_member}'; "
+          f"INSERT INTO caregivers(user_id,name,email,status,caregiver_user_id) VALUES('{safety_member}','Synthetic','safety-caregiver@example.test','accepted','{safety_caregiver}'); "
+          f"INSERT INTO auth.sessions(id,user_id) VALUES('{safety_session}','{safety_member}')")
+    holder = open_session('peartap-safety-stage-three')
+    safety_event = send_to_marker(holder, f"BEGIN; INSERT INTO escalation_events(user_id,stage) VALUES('{safety_member}','stage_3') RETURNING id")
+    assert safety_event and uuid.UUID(safety_event)
+    stale_checkin = (f"SET request.jwt.claim.sub='{safety_member}'; SET request.jwt.claim.role='authenticated'; "
+                     f"SET request.jwt.claim.session_id='{safety_session}'; SET ROLE authenticated; "
+                     f"INSERT INTO check_ins(user_id) VALUES('{safety_member}')")
+    deleter = subprocess.Popen(
+        [pg+'psql', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', stale_checkin],
+        env=dict(env, PGAPPNAME='peartap-stale-safety-check-in'), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    wait_for_lock(deleter, 'peartap-stale-safety-check-in')
+    commit_session(holder)
+    _, errors = deleter.communicate(timeout=10)
+    assert deleter.returncode != 0 and 'sign in again' in errors, errors
+    assert query(f"SELECT count(*) FROM check_ins WHERE user_id='{safety_member}'") == '0'
+    query(as_account(safety_member, f"INSERT INTO check_ins(user_id) VALUES('{safety_member}')"))
+    assert query(f"SELECT count(*) FROM check_ins WHERE user_id='{safety_member}'") == '1'
+
     # Two concurrent registrations competing for one remaining device slot.
     # The quota row must also protect the cap under a fixed MVCC snapshot.
     for isolation in ('READ COMMITTED', 'REPEATABLE READ'):
@@ -236,7 +267,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon,authent
         assert deleter.returncode != 0 and ('five-device notification limit' in errors or 'could not serialize' in errors), errors
         assert query(f"SELECT count(*) FROM push_tokens WHERE user_id='{limited_owner}'") == '5'
 
-    print(json.dumps({'native_engine': query('SHOW server_version'), 'parallel_sessions': 2, 'caregiver_freeze_waited_for_member_lock': True, 'identity_unlink_waited_for_member_lock': True, 'roster_deadline_and_count_preserved': True, 'only_one_push_handoff_claim_succeeded': True, 'claim_during_legacy_logout_denied': True, 'only_one_stage_advance_succeeded': True, 'only_one_push_lease_succeeded': True, 'check_in_while_advancing_cancels_reminder': True, 'parallel_registrations_respect_device_cap_at_read_committed_and_repeatable_read': True, 'real_provider_calls': 0}))
+    print(json.dumps({'native_engine': query('SHOW server_version'), 'parallel_sessions': 2, 'caregiver_freeze_waited_for_member_lock': True, 'identity_unlink_waited_for_member_lock': True, 'roster_deadline_and_count_preserved': True, 'only_one_push_handoff_claim_succeeded': True, 'claim_during_legacy_logout_denied': True, 'only_one_stage_advance_succeeded': True, 'only_one_push_lease_succeeded': True, 'check_in_while_advancing_cancels_reminder': True, 'stage_three_rejects_waiting_stale_session': True, 'parallel_registrations_respect_device_cap_at_read_committed_and_repeatable_read': True, 'real_provider_calls': 0}))
 finally:
     for process in (holder, deleter):
         if process is not None and process.poll() is None: process.kill(); process.wait()

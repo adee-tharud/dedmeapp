@@ -216,6 +216,12 @@ export interface Database {
         Update: Record<string, never>;
         Relationships: [];
       };
+      safety_session_requirements: {
+        Row: { user_id: string; escalation_event_id: string; required_after: string };
+        Insert: Record<string, never>;
+        Update: Record<string, never>;
+        Relationships: [];
+      };
       caregiver_confirmations: {
         Row: {
           id: string;
@@ -249,6 +255,21 @@ export interface Database {
 
     Views: Record<string, never>;
     Functions: {
+      safety_session_allowed: { Args: never; Returns: boolean };
+      caregiver_welfare_status: {
+        Args: { p_monitored_user_id?: string; p_escalation_event_id?: string };
+        Returns: {
+          monitored_user_id: string;
+          monitored_person_name: string | null;
+          frequency_days: number;
+          last_check_in_at: string | null;
+          state: 'pending' | 'checked_in' | 'resolved' | 'not_requested';
+          escalation_event_id: string | null;
+          confirmation_id: string | null;
+          deadline_at: string | null;
+          confirmation_created_at: string | null;
+        }[];
+      };
       account_deletion_pending: { Args: never; Returns: boolean };
       secret_message_readiness: {
         Args: never;

@@ -5,7 +5,7 @@
  * check-ins and for active welfare-check requests. The watch list intentionally
  * stays informational so urgent actions are never hidden behind a person card.
  */
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   RefreshControl,
@@ -17,7 +17,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { useAuth } from '@/features/auth';
 import { useCaregiverWatch } from '@/features/contacts';
@@ -29,6 +30,7 @@ interface CaregiverAlert {
   id: string;
   kind: AlertKind;
   monitoredUserId: string;
+  welfareEventId?: string | null;
   name: string;
   relationship: string;
   lastCheckIn: string | null;
@@ -83,13 +85,18 @@ function formatLastCheckIn(value: string | null) {
 export default function AlertsScreen() {
   const { user } = useAuth();
   const userId = user?.id ?? '';
-  const { data: watchedList, isLoading, isError, refetch } = useCaregiverWatch(userId);
+  const { data: watchedList, isLoading, isFetching, isError, refetch } = useCaregiverWatch(userId);
   const [refreshing, setRefreshing] = useState(false);
+
+  useFocusEffect(useCallback(() => {
+    if (userId) void refetch();
+  }, [refetch, userId]));
 
   const alerts = (watchedList ?? []).reduce<CaregiverAlert[]>((items, row) => {
     const name = displayNameFor(row);
     const base = {
       monitoredUserId: row.caregiver.user_id,
+      welfareEventId: row.welfareEventId,
       name,
       relationship: row.caregiver.relationship ?? 'Monitored',
       lastCheckIn: row.lastCheckInAt,
@@ -141,8 +148,8 @@ export default function AlertsScreen() {
         )}
 
         {isError && (
-          <TouchableOpacity style={styles.errorState} onPress={() => refetch()} accessibilityRole="button">
-            <Ionicons name="alert-circle-outline" size={22} color={colors.surface.dangerText} />
+          <TouchableOpacity style={styles.errorState} onPress={() => refetch()} disabled={isFetching} accessibilityRole="button" accessibilityState={{ disabled: isFetching, busy: isFetching }}>
+            {isFetching ? <ButtonSpinner color={colors.surface.dangerText} /> : <Ionicons name="alert-circle-outline" size={22} color={colors.surface.dangerText} />}
             <Text style={styles.errorText}>Could not load alerts. Tap to retry.</Text>
           </TouchableOpacity>
         )}
@@ -187,7 +194,7 @@ export default function AlertsScreen() {
                   style={styles.welfareButton}
                   onPress={() => router.push({
                     pathname: '/welfare-check/[userId]',
-                    params: { userId: alert.monitoredUserId },
+                    params: { userId: alert.monitoredUserId, eventId: alert.welfareEventId ?? undefined },
                   })}
                   accessibilityRole="button"
                   accessibilityLabel={`Start welfare check for ${alert.name}`}

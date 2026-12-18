@@ -371,6 +371,7 @@ interface PushDestination {
   member_id: string;
   stage: 'stage_1' | 'stage_2' | 'stage_3';
   member_name: string;
+  event_id?: string;
 }
 
 type PushOutcome =
@@ -401,7 +402,10 @@ function pushPayload(destination: PushDestination): Record<string, unknown> {
     ...payload,
     title: '⚠️ Welfare Check Required',
     body: `${destination.member_name} has not checked in. Please check on them and confirm their status.`,
-    data: { url: `${APP_SCHEME}://welfare-check/${destination.member_id}` },
+    data: {
+      url: `${APP_SCHEME}://welfare-check/${destination.member_id}`,
+      ...(destination.event_id ? { escalationEventId: destination.event_id } : {}),
+    },
   };
 }
 

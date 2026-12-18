@@ -20,6 +20,7 @@ import {
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useMessages, useMessageCount } from '@/features/messages';
@@ -48,7 +49,7 @@ function avatarColors(index: number): { bg: string; text: string } {
     colors.avatar.blue,
     colors.avatar.orange,
     colors.avatar.purple,
-    colors.avatar.teal,
+    colors.avatar.green,
     colors.avatar.coral,
   ];
   return palette[index % palette.length];
@@ -61,7 +62,7 @@ export default function MessagesScreen() {
   const userId = user?.id ?? '';
 
   // ✅ Uses useMessages hook — no raw service call in the screen
-  const { data: messages, isLoading, isError, refetch } = useMessages(userId);
+  const { data: messages, isLoading, isFetching, isError, refetch } = useMessages(userId);
   const readiness = useMessageReadiness(userId);
   const deliveryPaused = !!readiness.data && !canActivateMessage(readiness.data);
   const hasPausedMessages = deliveryPaused && !!messages?.some(message => message.status === 'active');
@@ -113,7 +114,7 @@ export default function MessagesScreen() {
 
         <View style={styles.allowanceBlock}>
           <Text style={styles.allowanceText}>You can store up to {ACCOUNT_LIMITS.secretMessages} secret messages.</Text>
-          {messageCount.isFetching && (
+          {messageCount.isFetching && !messageCount.isError && (
             <View style={styles.countLoading}>
               <ActivityIndicator size="small" color={colors.brand[600]} />
               <Text style={styles.allowanceText}>Checking available space…</Text>
@@ -128,8 +129,8 @@ export default function MessagesScreen() {
         </View>
 
         {messageCount.isError && (
-          <TouchableOpacity style={styles.errorBanner} onPress={() => { void messageCount.refetch(); }} accessibilityRole="button" accessibilityLabel="Retry checking message allowance">
-            <Ionicons name="alert-circle-outline" size={18} color={colors.surface.dangerText} />
+          <TouchableOpacity style={styles.errorBanner} onPress={() => { void messageCount.refetch(); }} disabled={messageCount.isFetching} accessibilityRole="button" accessibilityLabel="Retry checking message allowance" accessibilityState={{ disabled: messageCount.isFetching, busy: messageCount.isFetching }}>
+            {messageCount.isFetching ? <ButtonSpinner color={colors.surface.dangerText} /> : <Ionicons name="alert-circle-outline" size={18} color={colors.surface.dangerText} />}
             <Text style={styles.errorText}>Could not check message allowance. Tap to retry.</Text>
           </TouchableOpacity>
         )}
@@ -144,8 +145,8 @@ export default function MessagesScreen() {
 
         {/* ── Error ────────────────────────────────────────────────────────── */}
         {isError && (
-          <TouchableOpacity style={styles.errorBanner} onPress={() => refetch()}>
-            <Ionicons name="alert-circle-outline" size={18} color={colors.surface.dangerText} />
+          <TouchableOpacity style={styles.errorBanner} onPress={() => refetch()} disabled={isFetching} accessibilityRole="button" accessibilityState={{ disabled: isFetching, busy: isFetching }}>
+            {isFetching ? <ButtonSpinner color={colors.surface.dangerText} /> : <Ionicons name="alert-circle-outline" size={18} color={colors.surface.dangerText} />}
             <Text style={styles.errorText}>Could not load messages. Tap to retry.</Text>
           </TouchableOpacity>
         )}
@@ -156,7 +157,7 @@ export default function MessagesScreen() {
             <Text style={styles.emptyIcon}>✉</Text>
             <Text style={styles.emptyTitle}>No messages yet</Text>
             <Text style={styles.emptySubtitle}>
-              Write something to the people who matter — they&apos;ll only receive it if they need to.
+              Write something to the people who matter. They&apos;ll only receive it if they need to.
             </Text>
             <TouchableOpacity
               style={[styles.emptyBtn, !canCreate && styles.createDisabled]}

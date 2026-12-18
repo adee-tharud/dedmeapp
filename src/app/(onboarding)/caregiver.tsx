@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CaregiverForm, type CaregiverDetails } from '@/components/contacts/CaregiverForm';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 import { useAuth } from '../../features/auth/AuthContext';
 import { useMemberSetup } from '@/features/auth/useMemberSetup';
@@ -92,9 +93,10 @@ export default function CaregiverScreen() {
                 disabled={caregivers.isFetching}
                 accessibilityRole="button"
                 accessibilityLabel="Retry loading your saved caregivers"
+                accessibilityState={{ disabled: caregivers.isFetching, busy: caregivers.isFetching }}
                 style={styles.retryButton}
               >
-                <Text style={styles.retryText}>{caregivers.isFetching ? 'Checking…' : 'Try again'}</Text>
+                {caregivers.isFetching ? <ButtonSpinner color={colors.brand[700]} /> : <Text style={styles.retryText}>Try again</Text>}
               </TouchableOpacity>
             </View>
           )}
@@ -127,9 +129,11 @@ export default function CaregiverScreen() {
               onPress={() => { void handleNext(); }}
               disabled={!canSubmit}
               accessibilityRole="button"
+              accessibilityLabel={finishing ? finishingLabel : finishLabel}
               accessibilityState={{ disabled: !canSubmit, busy: finishing }}
             >
-              <Text style={styles.btnText}>{finishing ? finishingLabel : finishLabel}</Text>
+              <Text style={[styles.btnText, finishing && { opacity: 0 }]} aria-hidden={finishing}>{finishLabel}</Text>
+              {finishing && <ButtonSpinner color={colors.white} overlay />}
             </TouchableOpacity>
           )}
 

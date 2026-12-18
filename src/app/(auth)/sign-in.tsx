@@ -7,7 +7,6 @@
  */
 import React, { useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   View,
   Text,
   Image,
@@ -21,6 +20,7 @@ import {
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Input } from '../../components/ui/Input';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 import {
   passwordResetRequestSchema,
@@ -38,7 +38,7 @@ const IMAGE_W = width - spacing[6] * 2;
 const IMAGE_H = IMAGE_W * (200 / 390); // shorter crop for sign-in
 
 export default function SignInScreen() {
-  const { session, pendingCaregiverInvite } = useAuth();
+  const { session, pendingCaregiverInvite, requiresSafetySignIn } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -144,7 +144,7 @@ export default function SignInScreen() {
             <Text style={styles.subtitle}>
               {pendingCaregiverInvite
                 ? 'Sign in or sign up using the email address that received the invite.'
-                : 'Welcome back. Sign in for a little more peace of mind.'}
+                : requiresSafetySignIn ? 'Please sign in again for your security.' : 'Welcome back. Sign in for a little more peace of mind.'}
             </Text>
           </View>
 
@@ -174,11 +174,12 @@ export default function SignInScreen() {
               onPress={handleForgotPassword}
               style={styles.forgotRow}
               accessibilityLabel="Forgot password"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: isResettingPassword || isLoading, busy: isResettingPassword }}
               disabled={isResettingPassword || isLoading}
             >
-              <Text style={styles.forgotText}>
-                {isResettingPassword ? 'Sending code...' : 'Forgot password?'}
-              </Text>
+              <Text style={[styles.forgotText, isResettingPassword && { opacity: 0 }]} aria-hidden={isResettingPassword}>Forgot password?</Text>
+              {isResettingPassword && <ButtonSpinner color={colors.brand[600]} overlay />}
             </TouchableOpacity>
           </View>
 
@@ -199,8 +200,8 @@ export default function SignInScreen() {
             accessibilityLabel={signInLabel}
             accessibilityState={{ busy: isLoading, disabled: isSignInDisabled }}
           >
-            {isLoading && <ActivityIndicator size="small" color={colors.white} aria-hidden />}
-            <Text style={styles.btnText}>{signInLabel}</Text>
+            <Text style={[styles.btnText, isLoading && { opacity: 0 }]} aria-hidden={isLoading}>Sign in</Text>
+            {isLoading && <ButtonSpinner color={colors.white} overlay />}
           </TouchableOpacity>
 
           <AuthLegalNotice />

@@ -7,15 +7,30 @@ const db = new PGlite();
 after(() => db.close());
 const sql = async (query, values = []) => (await db.query(query, values)).rows;
 const scalar = async (query, values = []) => Object.values((await sql(query, values))[0])[0];
-async function role(name = 'service_role', id = '') {
-  assert.ok(['anon','authenticated','service_role'].includes(name));
-  assert.ok(id === '' || /^[a-f\d-]{36}$/i.test(id));
-  await db.exec(`RESET ROLE; SET request.jwt.claim.role='${name}'; SET request.jwt.claim.sub='${id}'; SET ROLE ${name}`);
+async function role(name = 'service_role', id = '', existingSession) {
+  await db.exec('RESET ROLE');
+  let sessionId = '';
+  if (name === 'authenticated' && id) {
+    sessionId = existingSession ?? crypto.randomUUID();
+    if (!existingSession) {
+      // Model a new sign-in strictly after a committed safety boundary, even
+      // when the disposable engine's clock rounds both requests to one tick.
+      const hasRequirementTable = await scalar("SELECT to_regclass('public.safety_session_requirements') IS NOT NULL");
+      const createdAt = hasRequirementTable
+        ? "greatest(clock_timestamp(), coalesce((SELECT required_after + interval '1 microsecond' FROM safety_session_requirements WHERE user_id=$2), '-infinity'::timestamptz))"
+        : 'clock_timestamp()';
+      await sql(`INSERT INTO auth.sessions(id,user_id,created_at) SELECT $1,$2,${createdAt} WHERE EXISTS (SELECT 1 FROM auth.users WHERE id=$2)`, [sessionId,id]);
+    }
+  }
+  await db.exec(`SET request.jwt.claim.role = '${name}'; SET request.jwt.claim.sub = '${id}'; SET request.jwt.claim.session_id = '${sessionId}'; SET ROLE ${name};`);
+  return sessionId;
 }
 await db.exec(`
  CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;
  CREATE SCHEMA auth;
  CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,email_confirmed_at timestamptz DEFAULT now(),raw_user_meta_data jsonb DEFAULT '{}'::jsonb);
+ CREATE TABLE auth.sessions (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT clock_timestamp());
+ CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT jsonb_build_object('session_id', nullif(current_setting('request.jwt.claim.session_id',true),'')) $$;
  CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
  CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.role',true),'') $$;
  GRANT USAGE ON SCHEMA public,auth TO anon,authenticated,service_role;

@@ -51,14 +51,16 @@ export function useCaregivers(userId: string, staleTime = 5 * 60 * 1000) {
  * Fetches all monitored people this user is watching over (caregiver view).
  * Used on: Caregiver Home tab.
  *
- * staleTime is shorter (2 min) because check-in status changes regularly.
+ * Keep the caregiver alert list and badge current while the app is open.
  */
 export function useCaregiverWatch(userId: string, enabled = true) {
   return useQuery({
     queryKey: caregiverKeys.watch(userId),
     queryFn: () => getCaregiverWatch(userId),
     enabled: !!userId && enabled,
-    staleTime: 2 * 60 * 1000,
+    staleTime: 0,
+    refetchInterval: 15_000,
+    refetchOnMount: 'always',
   });
 }
 

@@ -5,7 +5,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  ActivityIndicator,
 } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -59,7 +58,10 @@ export default function Step4Screen() {
   const canActivate = !readiness.isError && canActivateMessage(readiness.data);
   const saveAndActivate = useSaveAndActivateMessage(userId);
   const submissionInFlight = useRef(false);
-  const editingLocked = saveAndActivate.isPending || !!saveAndActivate.savedMessageId;
+  const saving = saveAndActivate.isPending;
+  const activating = saving && saveAndActivate.variables?.activate === true;
+  const savingDraft = saving && saveAndActivate.variables?.activate === false;
+  const editingLocked = saving || !!saveAndActivate.savedMessageId;
   const progressLabel = saveAndActivate.stage === 'saving'
     ? 'Encrypting and saving…'
     : saveAndActivate.stage === 'activating'
@@ -142,7 +144,7 @@ export default function Step4Screen() {
         <MessageReadinessNotice readiness={readiness.data} mode="activation" />
         {readiness.isPending && <Text style={styles.savingText}>Checking activation requirements…</Text>}
         {readiness.isError && (
-          <Button label="Retry checking activation requirements" variant="outline" onPress={() => { void readiness.refetch(); }} />
+          <Button label="Retry checking activation requirements" variant="outline" onPress={() => { void readiness.refetch(); }} loading={readiness.isFetching} />
         )}
 
         {canActivate && <TouchableOpacity
@@ -191,31 +193,25 @@ export default function Step4Screen() {
         <View style={styles.spacer} />
 
         {/* ── Activate button ───────────────────────────────────────────────  */}
-        {saveAndActivate.isPending ? (
-          <View style={styles.savingRow}>
-            <ActivityIndicator color={colors.brand[700]} />
-            <Text style={styles.savingText}>{progressLabel}</Text>
-          </View>
-        ) : (
-          <>
-            {canActivate && (
-              <Button
-                label={saveAndActivate.savedMessageId ? 'Retry activation' : 'Save and activate'}
-                onPress={() => { void handleSave(true); }}
-                disabled={!confirmed || !user}
-                style={[styles.activateBtn, !confirmed && styles.activateBtnDisabled]}
-              />
-            )}
-            {!saveAndActivate.savedMessageId && (
-              <Button
-                label="Save draft"
-                onPress={() => { void handleSave(false); }}
-                variant={canActivate ? 'outline' : 'primary'}
-                disabled={!user}
-              />
-            )}
-          </>
+        {(canActivate || activating) && (
+          <Button
+            label={saveAndActivate.savedMessageId ? 'Retry activation' : 'Save and activate'}
+            onPress={() => { void handleSave(true); }}
+            loading={activating}
+            disabled={saving || !confirmed || !user}
+            style={[styles.activateBtn, !confirmed && styles.activateBtnDisabled]}
+          />
         )}
+        {(!saveAndActivate.savedMessageId || savingDraft) && (
+          <Button
+            label="Save draft"
+            onPress={() => { void handleSave(false); }}
+            variant={canActivate || activating ? 'outline' : 'primary'}
+            loading={savingDraft}
+            disabled={saving || !user}
+          />
+        )}
+        {saving && <Text style={styles.progressText} accessibilityLiveRegion="polite">{progressLabel}</Text>}
       </ScrollView>
     </SafeAreaView>
   );
@@ -267,9 +263,6 @@ const styles = StyleSheet.create({
     padding: spacing[3], borderWidth: 1, borderColor: colors.surface.dangerBorderSubtle,
   },
   errorText: { flex: 1, color: colors.surface.dangerText, fontSize: fontSizes.sm },
-  savingRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    gap: spacing[3], paddingVertical: spacing[4],
-  },
+  progressText: { textAlign: 'center', color: colors.brand[700], fontSize: fontSizes.sm },
   savingText: { color: colors.brand[700], fontWeight: fontWeights.medium, fontSize: fontSizes.md },
 });

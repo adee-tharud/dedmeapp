@@ -31,6 +31,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { BottomSheetPanel } from '@/components/ui/BottomSheetPanel';
 import { avatarInitial } from '@/utils';
 import { useAuth } from '@/features/auth';
@@ -52,7 +53,7 @@ function avatarColors(index: number) {
     colors.avatar.blue,
     colors.avatar.orange,
     colors.avatar.purple,
-    colors.avatar.teal,
+    colors.avatar.green,
   ];
   return palette[index % palette.length];
 }
@@ -207,6 +208,7 @@ export default function CaregiverHomeScreen() {
   const {
     data: watchedList,
     isLoading,
+    isFetching,
     isError,
     refetch,
   } = useCaregiverWatch(userId);
@@ -315,8 +317,11 @@ export default function CaregiverHomeScreen() {
               onPress={() => refetch()}
               accessibilityRole="button"
               accessibilityLabel="Retry loading your watch list"
+              disabled={isFetching}
+              accessibilityState={{ disabled: isFetching, busy: isFetching }}
             >
-              <Text style={styles.emptyAddBtnText}>Try again</Text>
+              <Text style={[styles.emptyAddBtnText, isFetching && { opacity: 0 }]} aria-hidden={isFetching}>Try again</Text>
+              {isFetching && <ButtonSpinner color={colors.white} overlay />}
             </TouchableOpacity>
           </View>
         )}

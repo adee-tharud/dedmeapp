@@ -7,11 +7,51 @@ const require=createRequire(import.meta.url),ts=require('typescript');
 async function moduleAt(path,modules={},jsx=ts.JsxEmit.React) {
  const source=await readFile(new URL('../'+path,import.meta.url),'utf8');
  const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx,esModuleInterop:true}}).outputText;
- const sandbox={exports:{},require:name=>name in modules?modules[name]:require(name),console,Date,Error,setTimeout,clearTimeout};
+ const sandbox={exports:{},require:name=>name in modules?modules[name]:require(name),console,Date,Error,setTimeout,clearTimeout,setInterval:(...args)=>setInterval(...args).unref(),clearInterval};
  vm.runInNewContext(output,sandbox);return sandbox.exports;
 }
 const {useDraftStore}=await moduleAt('src/features/messages/messages.draft.store.ts');
 const store=useDraftStore;
+
+test('the caregiver watch and welfare detail use the same server-resolved check-in state', async () => {
+ const queries = [];
+ let state = 'pending';
+ let rpcError;
+ const supabase = {
+  from(table) {
+   assert.equal(table, 'caregivers');
+   return { select: () => ({ eq: () => ({ eq: () => ({ order: async () => ({
+    data: [{ id: 'link', user_id: 'member' }], error: null,
+   }) }) }) }) };
+  },
+  async rpc(name, args) {
+   assert.equal(name, 'caregiver_welfare_status');
+   queries.push(JSON.parse(JSON.stringify(args)));
+   return { data: [{ monitored_user_id: 'member', monitored_person_name: 'Member',
+    frequency_days: 1, last_check_in_at: '2026-12-18T10:00:00Z', state,
+    escalation_event_id: 'event', confirmation_id: 'confirmation',
+    deadline_at: '2026-12-19T10:00:00Z', confirmation_created_at: '2026-12-17T10:00:00Z' }], error: rpcError };
+  },
+ };
+ const welfare = await moduleAt('src/features/welfare-check/welfare-check.service.ts', { '@/lib/supabase': { supabase } });
+ const contacts = await moduleAt('src/features/contacts/caregivers.service.ts', {
+  '@/lib/supabase': { supabase }, '@/features/limits/account-limits': {},
+  '@/features/welfare-check/welfare-check.service': welfare,
+ });
+ assert.equal((await contacts.getCaregiverWatch('caregiver'))[0].hasPendingWelfareCheck, true);
+ assert.equal((await welfare.getPendingWelfareCheck('member', 'caregiver', 'event')).confirmation.id, 'confirmation');
+ assert.deepEqual(queries.at(-1), { p_monitored_user_id: 'member', p_escalation_event_id: 'event' });
+ state = 'checked_in';
+ const watched = (await contacts.getCaregiverWatch('caregiver'))[0];
+ assert.equal(watched.hasPendingWelfareCheck, false);
+ assert.equal(watched.lastCheckInAt, '2026-12-18T10:00:00Z');
+ const detail = await welfare.getPendingWelfareCheck('member', 'caregiver', 'event');
+ assert.equal(detail.state, 'checked_in');
+ assert.equal(detail.confirmation, null);
+ rpcError = { message: 'offline' };
+ await assert.rejects(contacts.getCaregiverWatch('caregiver'), /offline/);
+ await assert.rejects(welfare.getPendingWelfareCheck('member', 'caregiver', 'event'), /offline/);
+});
 
 test('draft account binding purges recipient/plaintext on sign-out, identity switch and same-account relogin',()=>{
  store.getState().bindToUser('a');store.getState().setRecipient('Private','private@example.test','123');store.getState().setBody('Private letter');
@@ -94,6 +134,7 @@ test('signup screen resumes a matching email and carries the edited name without
   'react-native': { StyleSheet: { create: value => value }, Platform: { OS: 'ios' } },
   'expo-router': { router: { push: value => { route = value; } }, useFocusEffect() {} },
   'react-native-safe-area-context': {}, 'react-native-svg': {}, '../../components/ui/Input': {},
+  '@/components/ui/ButtonSpinner': { ButtonSpinner: () => null },
   '../../theme/tokens': { colors: { brand: values, grey: values }, fontSizes: values, fontWeights: values, radii: values, spacing: values },
   '@/features/auth/AuthLegalNotice': { AuthLegalNotice: () => null },
   '@/features/auth/useTurnstile': { useTurnstile: () => ({
@@ -193,6 +234,7 @@ test('initial password recovery and resends use fresh CAPTCHA tokens and preserv
   'react-native': { StyleSheet: { create: value => value }, Platform: { OS: 'android' }, Dimensions: { get: () => ({ width: 400 }) }, Animated: { Value: class {} } },
   'expo-router': { router: { push: route => routes.push(JSON.parse(JSON.stringify(route))) }, useLocalSearchParams: () => ({ context: 'recovery', email }) },
   'react-native-safe-area-context': {}, 'react-native-svg': {}, '../../components/ui/Input': {},
+  '@/components/ui/ButtonSpinner': { ButtonSpinner: () => null },
   '../../theme/tokens': { colors: theme, fontSizes: theme, fontWeights: theme, radii: theme, spacing: theme },
   '@/features/auth/AuthLegalNotice': {}, '@/features/auth': { ...schema, ...auth, useAuth: () => ({}) },
   '@/features/auth/useTurnstile': { useTurnstile: () => ({ turnstileChallenge: null, requestCaptchaToken: async () => {
@@ -346,6 +388,7 @@ test('the invite screen recovers from the wrong email and retries the same code 
  };
  const { CaregiverInviteEmailMismatchError, acceptCaregiverInvite } = await moduleAt('src/features/contacts/caregivers.service.ts', {
   '@/features/limits/account-limits': {},
+  '@/features/welfare-check/welfare-check.service': {},
   '@/lib/supabase': { supabase: { rpc: async (_name, { token_input, caregiver_id }) => {
    calls.push([token_input, caregiver_id]);
    return caregiver_id === 'right'
@@ -496,11 +539,55 @@ test('pending-deletion sessions route to their retry screen and cannot enter onb
  assert.equal(getAuthRedirect({authenticated:false,isLoading:false,onboardingStatus:null,userRole:null,hasRegistered:true,segment:'account-deletion'}),'/(auth)/sign-in');
 });
 
+test('a Stage 3 signal clears private state and locally signs out; a fresh sign-in can return', async () => {
+ const effects = [], state = [], listeners = {}, scopes = [];
+ let index = 0, listener, safetySignal, allowed = true, offline = false, reads = 0, cleared = 0;
+ let currentSession = null;
+ const noop = async () => {};
+ const react = { createContext:()=>({Provider:()=>null}), useContext:()=>({}), useEffect:fn=>effects.push(fn),
+  useState:initial=>{const slot=index++;state[slot]=initial;return[initial,v=>{state[slot]=typeof v==='function'?v(state[slot]):v;}];},createElement:()=>null };
+ const supabase = {
+  auth: {
+   onAuthStateChange: fn => { listener=fn; return { data:{ subscription:{ unsubscribe(){} } } }; },
+   getSession: async()=>({data:{session:currentSession}}),
+   signOut: async ({scope}) => { scopes.push(scope);currentSession=null;listener('SIGNED_OUT',null);return {error:null}; },
+  },
+  rpc: async name => { assert.equal(name,'safety_session_allowed'); return offline ? {data:null,error:{message:'offline'}} : {data:allowed,error:null}; },
+  channel:()=>({on(_event, _filter, callback){ safetySignal=callback;return this; }, subscribe(){return this;}}), removeChannel:noop,
+  from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:{monitoring_enabled:true},error:null})}),
+ };
+ const metadata={recordSessionStart:noop,getSessionStartTime:async()=>Date.now(),isSessionExpired:async()=>false,clearSessionMetadata:noop,setHasRegistered:noop,getHasRegistered:async()=>true,setLastUserRole:noop};
+ const auth=await moduleAt('src/features/auth/AuthContext.tsx', {
+  react,'react-native':{AppState:{currentState:'active',addEventListener:(name,fn)=>{listeners[name]=fn;return{remove(){}};}}},'@/lib/supabase':{supabase},'./session.service':metadata,
+  './profile.service':{getOnboardingStatus:async()=>{reads++;return 'complete';},syncProfileTimeZone:noop},
+  '@/features/checkin':{getCachedCheckIn:async()=>null,checkInKeys:{latest:id=>['checkins',id]}},
+  '@/lib/queryClient':{queryClient:{clear(){cleared++;},cancelQueries:noop,setQueryData(){}}},
+  '@/features/notifications':{signOutWithPushHandoff:(_id,signOut)=>signOut()},'@/features/messages/messages.draft.store':{useDraftStore:store},
+ });
+ auth.AuthProvider({children:null});const cleanup=effects[0]();
+ const flush=()=>new Promise(resolve=>setTimeout(resolve,10));
+ try {
+  currentSession={user:{id:'member'},access_token:'old'};listener('SIGNED_IN',currentSession);await flush();
+  assert.equal(state[0].user.id,'member');assert.equal(state[1],false);
+  // Foreground access must fail closed when the server cannot be reached.
+  offline=true;listeners.change('background');assert.equal(state[1],true);
+  const readsBefore=reads;listeners.change('active');await flush();
+  assert.equal(state[1],true);assert.equal(state[2],true);assert.equal(reads,readsBefore);
+  offline=false;listeners.change('active');await flush();assert.equal(state[1],false);
+  store.getState().setBody('Private message');const previousClears=cleared;
+  allowed=false;safetySignal();assert.equal(state[1],true);await flush();
+  assert.equal(state[0],null);assert.equal(state[3],true);assert.equal(state[1],false);
+  assert.deepEqual(scopes,['local']);assert.equal(store.getState().body,'');assert.ok(cleared>previousClears);
+  allowed=true;currentSession={user:{id:'member'},access_token:'new'};listener('SIGNED_IN',currentSession);await flush();
+  assert.equal(state[0].access_token,'new');assert.equal(state[3],false);assert.deepEqual(scopes,['local']);
+ } finally {cleanup();}
+});
+
 test('auth callback releases the SDK lock and ignores old account reads after a switch',async()=>{
  const effects=[],state=[],listeners={};let index=0,listener,resolveOld;
  const noop=async()=>{};
  const react={createContext:()=>({Provider:()=>null}),useContext:()=>({}),useEffect:fn=>effects.push(fn),useState:initial=>{const slot=index++;state[slot]=initial;return[initial,v=>{state[slot]=typeof v==='function'?v(state[slot]):v;}];},createElement:()=>null};
- const supabase={auth:{onAuthStateChange:fn=>{listener=fn;return{data:{subscription:{unsubscribe(){}}}};},getSession:async()=>({data:{session:null}})},from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:{monitoring_enabled:true},error:null})})};
+ const supabase={auth:{onAuthStateChange:fn=>{listener=fn;return{data:{subscription:{unsubscribe(){}}}};},getSession:async()=>({data:{session:null}})},rpc:async()=>({data:true,error:null}),channel:()=>({on(){return this;},subscribe(){return this;}}),removeChannel:async()=>{},from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:{monitoring_enabled:true},error:null})})};
  const metadata={recordSessionStart:noop,getSessionStartTime:async()=>Date.now(),isSessionExpired:async()=>false,clearSessionMetadata:noop,setHasRegistered:noop,getHasRegistered:async()=>true,setLastUserRole:noop};
  const auth=await moduleAt('src/features/auth/AuthContext.tsx',{
   react,'react-native':{AppState:{addEventListener:(name,fn)=>{listeners[name]=fn;return{remove(){}};}}},'@/lib/supabase':{supabase},'./session.service':metadata,

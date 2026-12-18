@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Input } from '@/components/ui/Input';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 
 export interface CaregiverDetails {
@@ -120,7 +121,7 @@ export function CaregiverForm({ onSubmit, submitLabel, submittingLabel, submitti
         accessibilityLabel={buttonLabel ?? submitLabel}
         accessibilityState={{ disabled: !ready, busy: submitting }}
       >
-        {buttonLabel ? <Text style={styles.buttonText}>{buttonLabel}</Text> : <ActivityIndicator color={colors.white} />}
+        {submitting ? <ButtonSpinner color={colors.white} /> : <Text style={styles.buttonText}>{submitLabel}</Text>}
       </TouchableOpacity>
     </View>
   );

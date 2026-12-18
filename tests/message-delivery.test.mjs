@@ -17,7 +17,9 @@ await db.exec(`
   CREATE ROLE service_role NOLOGIN BYPASSRLS;
   CREATE SCHEMA auth;
   CREATE TABLE auth.users (id uuid PRIMARY KEY, email text, email_confirmed_at timestamptz DEFAULT now(), raw_user_meta_data jsonb DEFAULT '{}'::jsonb);
-  CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+  CREATE TABLE auth.sessions (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT clock_timestamp());
+ CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT jsonb_build_object('session_id', nullif(current_setting('request.jwt.claim.session_id',true),'')) $$;
+ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
     SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
   $$;
   CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$
@@ -36,8 +38,23 @@ for (const file of (await readdir(migrationsDir)).sort()) {
 }
 const sql = async (query, params = []) => (await db.query(query, params)).rows;
 const scalar = async (query, params = []) => Object.values((await sql(query, params))[0])[0];
-async function role(name = 'service_role', id = '') {
-  await db.exec(`RESET ROLE; SET request.jwt.claim.role = '${name}'; SET request.jwt.claim.sub = '${id}'; SET ROLE ${name};`);
+async function role(name = 'service_role', id = '', existingSession) {
+  await db.exec('RESET ROLE');
+  let sessionId = '';
+  if (name === 'authenticated' && id) {
+    sessionId = existingSession ?? crypto.randomUUID();
+    if (!existingSession) {
+      // Model a new sign-in strictly after a committed safety boundary, even
+      // when the disposable engine's clock rounds both requests to one tick.
+      const hasRequirementTable = await scalar("SELECT to_regclass('public.safety_session_requirements') IS NOT NULL");
+      const createdAt = hasRequirementTable
+        ? "greatest(clock_timestamp(), coalesce((SELECT required_after + interval '1 microsecond' FROM safety_session_requirements WHERE user_id=$2), '-infinity'::timestamptz))"
+        : 'clock_timestamp()';
+      await sql(`INSERT INTO auth.sessions(id,user_id,created_at) SELECT $1,$2,${createdAt} WHERE EXISTS (SELECT 1 FROM auth.users WHERE id=$2)`, [sessionId,id]);
+    }
+  }
+  await db.exec(`SET request.jwt.claim.role = '${name}'; SET request.jwt.claim.sub = '${id}'; SET request.jwt.claim.session_id = '${sessionId}'; SET ROLE ${name};`);
+  return sessionId;
 }
 async function user() {
   await db.exec('RESET ROLE');
@@ -58,8 +75,18 @@ const legacyOwner = await user();
 const legacyMessage = await message(legacyOwner, 'longer_wait');
 await db.exec('RESET ROLE');
 await db.exec(await readFile(new URL(migrationName, migrationsDir), 'utf8'));
+let existingWelfare, preWelfareSession;
 for (const file of (await readdir(migrationsDir)).sort()) {
-  if (file > migrationName && file.endsWith('.sql')) await db.exec(await readFile(new URL(file, migrationsDir), 'utf8'));
+  if (file > migrationName && file.endsWith('.sql')) {
+    if (file.endsWith('_require_fresh_session_at_welfare_check.sql')) {
+      existingWelfare = await fixture({ delays: [] });
+      preWelfareSession = crypto.randomUUID();
+      await db.exec('RESET ROLE');
+      await sql("INSERT INTO auth.sessions(id,user_id,created_at) SELECT $1,$2,created_at-interval '1 hour' FROM escalation_events WHERE id=$3",
+        [preWelfareSession, existingWelfare.owner, existingWelfare.event]);
+    }
+    await db.exec(await readFile(new URL(file, migrationsDir), 'utf8'));
+  }
 }
 
 async function addCaregivers(owner, caregivers) {
@@ -197,7 +224,7 @@ test('reminders progress without a token, preserve grace windows, and atomically
   assert.equal(pushRequests.length, 1);
   assert.equal(pushRequests[0].to, registration.token);
   assert.match(pushRequests[0].body, /Test member/);
-  assert.deepEqual(pushRequests[0].data, { url: `peartap://welfare-check/${member.owner}` });
+  assert.deepEqual(pushRequests[0].data, { url: `peartap://welfare-check/${member.owner}`, escalationEventId: welfare });
 
   await role('authenticated', member.owner);
   await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [member.owner]);
@@ -440,6 +467,132 @@ test('a user check-in cancels waiting delivery and prevents stale worker claims'
   await sql("UPDATE caregiver_confirmations SET status='person_not_okay',responded_at=now() WHERE id=$1", [confirmation]);
   assert.equal(await claim(f), false);
   assert.equal(await scalar('SELECT delivery_escalation_event_id FROM messages WHERE id=$1', [f.ids[0]]), f.event);
+});
+
+test('migration backfills a welfare check already open at deployment using its original activation time', async () => {
+  assert.ok(existingWelfare);
+  await role('authenticated', existingWelfare.owner, preWelfareSession);
+  assert.equal(await scalar('SELECT safety_session_allowed()'), false);
+  const requirement = (await sql('SELECT escalation_event_id, required_after FROM safety_session_requirements'))[0];
+  assert.equal(requirement.escalation_event_id, existingWelfare.event);
+  await role();
+  const eventTime = await scalar('SELECT created_at FROM escalation_events WHERE id=$1', [existingWelfare.event]);
+  assert.equal(requirement.required_after.getTime(), eventTime.getTime());
+  await role('authenticated', existingWelfare.owner);
+  assert.equal(await scalar('SELECT safety_session_allowed()'), true);
+  await role('authenticated', existingWelfare.confirmations[0].caregiver);
+  assert.equal(await scalar('SELECT state FROM caregiver_welfare_status($1,$2)', [existingWelfare.owner, existingWelfare.event]), 'pending');
+});
+
+test('Stage 3 invalidates all older member sessions without interrupting caregiver decisions or the 48-hour plan', async () => {
+  const owner = await user();
+  const [caregiver] = await addCaregivers(owner, 1);
+  const oldSession = await role('authenticated', owner);
+  await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [owner]);
+  await db.exec('RESET ROLE');
+  await sql("UPDATE check_ins SET checked_in_at=now()-interval '5 days' WHERE user_id=$1", [owner]);
+  const id = await message(owner, 'longer_wait');
+  const secondDevice = await role('authenticated', owner);
+  assert.equal(await scalar('SELECT safety_session_allowed()'), true);
+  await role();
+  await sql("INSERT INTO escalation_events(user_id,stage,created_at) VALUES ($1,'stage_1',now()-interval '3 days'),($1,'stage_2',now()-interval '2 days')", [owner]);
+  await role('authenticated', owner, oldSession);
+  assert.equal(await scalar('SELECT safety_session_allowed()'), true);
+  await role();
+  const event = await scalar("INSERT INTO escalation_events(user_id,stage,created_at) VALUES ($1,'stage_3',now()-interval '1 hour') RETURNING id", [owner]);
+  const f = { owner, event, ids: [id] };
+  const marker = async () => scalar('SELECT required_after FROM safety_session_requirements WHERE user_id=$1', [owner]);
+  for (const session of [oldSession, secondDevice]) {
+    await role('authenticated', owner, session);
+    assert.equal(await scalar('SELECT safety_session_allowed()'), false);
+    assert.ok(await marker(), 'the old device can read its own reauthentication signal');
+    await assert.rejects(sql('UPDATE safety_session_requirements SET required_after=now()-interval \'1 day\''), /permission denied/);
+    assert.deepEqual(await sql('SELECT id FROM messages WHERE user_id=$1', [owner]), []);
+    assert.deepEqual(await sql('SELECT id FROM profiles WHERE id=$1', [owner]), []);
+    await assert.rejects(sql('INSERT INTO check_ins(user_id) VALUES ($1)', [owner]), /sign in again|row-level security/);
+    await assert.rejects(sql('SELECT complete_member_onboarding()'), /unavailable|sign in again/);
+  }
+  await role('authenticated', caregiver);
+  assert.equal(await scalar('SELECT safety_session_allowed()'), true);
+  assert.equal(await scalar('SELECT state FROM caregiver_welfare_status($1,$2)', [owner,event]), 'pending');
+  assert.deepEqual(await sql('SELECT * FROM safety_session_requirements'), []);
+  const confirmation = await scalar('SELECT id FROM caregiver_confirmations WHERE escalation_event_id=$1', [event]);
+  await sql("SELECT confirm_welfare_check($1,'person_not_okay')", [confirmation]);
+  assert.equal(await claim(f), false);
+  assert.equal(await scalar("SELECT delivery_due_at > now()+interval '47 hours' FROM messages WHERE id=$1", [id]), true);
+
+  // A real new sign-in permits normal use and check-in, without unlocking an
+  // old session on another device or cancelling delivery merely by signing in.
+  const fresh = await role('authenticated', owner);
+  assert.equal(await scalar('SELECT safety_session_allowed()'), true);
+  assert.equal(await scalar('SELECT status FROM messages WHERE id=$1', [id]), 'active');
+  assert.ok(await scalar('SELECT delivery_due_at FROM messages WHERE id=$1', [id]));
+  await role('authenticated', owner, secondDevice);
+  assert.equal(await scalar('SELECT safety_session_allowed()'), false);
+  await role('authenticated', owner, fresh);
+  await sql('INSERT INTO check_ins(user_id) VALUES ($1)', [owner]);
+  await role();
+  assert.equal(await scalar('SELECT delivery_due_at FROM messages WHERE id=$1', [id]), null);
+  assert.equal(await claim(f), false);
+  assert.equal((await claimMessage(f)).length, 0);
+  await role('authenticated', caregiver);
+  assert.equal(await scalar('SELECT state FROM caregiver_welfare_status($1,$2)', [owner,event]), 'checked_in');
+});
+
+test('a personal check-in clears welfare alerts for each caregiver while preserving the active 48-hour message', async () => {
+  const f = await fixture({ caregivers: 2, emergency: true });
+  const waiting = f.confirmations[1];
+  const responding = f.confirmations[0];
+  assert.equal(await claim(f), false);
+  assert.ok(await scalar('SELECT delivery_due_at FROM messages WHERE id=$1', [f.ids[0]]));
+
+  const readState = async (caregiver, event = null) => {
+    await role('authenticated', caregiver);
+    return (await sql('SELECT * FROM caregiver_welfare_status($1,$2)', [f.owner, event]))[0];
+  };
+  const pending = await readState(waiting.caregiver);
+  assert.equal(pending.state, 'pending');
+  assert.equal(pending.confirmation_id, waiting.id);
+  assert.equal(pending.escalation_event_id, f.event);
+  assert.equal((await readState(responding.caregiver)).state, 'resolved');
+
+  const outsider = await user();
+  await role('authenticated', outsider);
+  assert.deepEqual(await sql('SELECT * FROM caregiver_welfare_status($1,$2)', [f.owner, f.event]), []);
+  await role('anon');
+  await assert.rejects(sql('SELECT * FROM caregiver_welfare_status()'), /permission denied/);
+
+  await role('authenticated', f.owner);
+  const newCheckIn = await scalar('INSERT INTO check_ins(user_id) VALUES ($1) RETURNING checked_in_at', [f.owner]);
+  for (const confirmation of f.confirmations) {
+    const closed = await readState(confirmation.caregiver);
+    assert.equal(closed.state, 'checked_in');
+    assert.equal(closed.last_check_in_at.getTime(), newCheckIn.getTime());
+  }
+  await role('authenticated', waiting.caregiver);
+  await assert.rejects(sql("SELECT confirm_welfare_check($1,'person_not_okay')", [waiting.id]), /already checked in/);
+  await role();
+  const message = (await sql('SELECT status,delivery_delay_hours,delivery_due_at,delivery_escalation_event_id FROM messages WHERE id=$1', [f.ids[0]]))[0];
+  assert.deepEqual(message, { status: 'active', delivery_delay_hours: 48, delivery_due_at: null, delivery_escalation_event_id: null });
+  assert.equal(await claim(f), false);
+  assert.equal((await claimMessage(f)).length, 0);
+  // The original caregiver response and roster are still available for auditing.
+  assert.equal(await scalar('SELECT status FROM caregiver_confirmations WHERE id=$1', [responding.id]), 'person_not_okay');
+  assert.equal(await scalar('SELECT status FROM caregiver_confirmations WHERE id=$1', [waiting.id]), 'pending');
+
+  // A fresh welfare check is independent of the old notification.
+  const oldEvent = f.event;
+  await db.exec('RESET ROLE');
+  await sql("UPDATE check_ins SET checked_in_at=now()-interval '2 minutes' WHERE user_id=$1 AND checked_in_at > now()-interval '1 hour'", [f.owner]);
+  await role();
+  f.event = await scalar("INSERT INTO escalation_events(user_id,stage) VALUES ($1,'stage_3') RETURNING id", [f.owner]);
+  assert.equal((await readState(waiting.caregiver)).state, 'pending');
+  assert.equal((await readState(waiting.caregiver, oldEvent)).state, 'checked_in');
+  const current = await readState(waiting.caregiver, f.event);
+  await role('authenticated', waiting.caregiver);
+  await sql("SELECT confirm_welfare_check($1,'person_not_okay')", [current.confirmation_id]);
+  assert.equal(await claim(f), false);
+  assert.equal(await scalar('SELECT delivery_due_at > now()+interval \'47 hours\' FROM messages WHERE id=$1', [f.ids[0]]), true);
 });
 
 test('caregiver unanimity during the extra wait cancels; one of two safe responses does not', async () => {
