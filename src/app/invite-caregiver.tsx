@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BackButton } from '@/components/common';
 import { CaregiverForm, type CaregiverDetails } from '@/components/contacts/CaregiverForm';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useCaregivers, useSaveCaregiver } from '@/features/contacts';
 import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
@@ -66,8 +67,9 @@ export default function InviteCaregiverScreen() {
           {userRole === 'user' && caregivers.isError && (
             <View style={styles.noticeBox}>
               <Text style={styles.notice}>Could not load your circle. Your invitation has not been sent.</Text>
-              <TouchableOpacity onPress={() => { void caregivers.refetch(); }} accessibilityRole="button" accessibilityLabel="Retry loading circle">
-                <Text style={styles.retry}>Try again</Text>
+              <TouchableOpacity onPress={() => { void caregivers.refetch(); }} disabled={caregivers.isFetching} accessibilityRole="button" accessibilityLabel="Retry loading circle" accessibilityState={{ disabled: caregivers.isFetching, busy: caregivers.isFetching }}>
+                <Text style={[styles.retry, caregivers.isFetching && { opacity: 0 }]} aria-hidden={caregivers.isFetching}>Try again</Text>
+                {caregivers.isFetching && <ButtonSpinner color={colors.brand[700]} overlay />}
               </TouchableOpacity>
             </View>
           )}

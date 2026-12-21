@@ -13,6 +13,7 @@
 import { supabase } from '@/lib/supabase';
 import type { Database } from '@/types/database';
 import { getAccountLimitError } from '@/features/limits/account-limits';
+import { getCaregiverWelfareStatuses } from '@/features/welfare-check/welfare-check.service';
 
 type CaregiverInsert = Database['public']['Tables']['caregivers']['Insert'];
 type CaregiverRow    = Database['public']['Tables']['caregivers']['Row'];
@@ -52,6 +53,7 @@ export interface WatchedPersonRow {
   frequencyDays?: number;
   /** True only if a Stage 3 welfare-check confirmation row is open for this caregiver */
   hasPendingWelfareCheck?: boolean;
+  welfareEventId?: string | null;
 }
 
 // ── Monitored-person side ─────────────────────────────────────────────────────
@@ -249,53 +251,20 @@ export async function getCaregiverWatch(userId: string): Promise<WatchedPersonRo
   if (error) throw error;
   if (!rows || rows.length === 0) return [];
 
-  // 2. For each monitored person (user_id), fetch their latest check-in
-  const monitoredUserIds = rows.map(r => r.user_id);
+  // The safety state and latest check-in come from a single database snapshot.
+  const welfareStatuses = await getCaregiverWelfareStatuses();
+  const byMember = new Map(welfareStatuses.map(status => [status.monitored_user_id, status]));
 
-  const { data: checkIns, error: ciError } = await supabase
-    .from('check_ins')
-    .select('user_id, checked_in_at')
-    .in('user_id', monitoredUserIds)
-    .order('checked_in_at', { ascending: false });
-
-  if (ciError) throw ciError;
-
-  // Build a map: user_id → most recent check-in timestamp
-  const latestCheckIn = new Map<string, string>();
-  for (const ci of checkIns ?? []) {
-    if (!latestCheckIn.has(ci.user_id)) {
-      latestCheckIn.set(ci.user_id, ci.checked_in_at);
-    }
-  }
-
-  // 3. For each monitored person, fetch their profile name and frequency
-  const { data: profiles } = await supabase
-    .from('profiles')
-    .select('id, name, check_in_frequency_days')
-    .in('id', monitoredUserIds);
-
-  const profileMap = new Map<string, { name: string | null; frequencyDays: number }>();
-  for (const p of profiles ?? []) {
-    profileMap.set(p.id, {
-      name: p.name ?? null,
-      frequencyDays: p.check_in_frequency_days ?? 1,
-    });
-  }
-
-  // 4. For each monitored person, check if there is an active pending welfare check
-  const { data: confirmations } = await supabase
-    .from('caregiver_confirmations')
-    .select('monitored_user_id')
-    .eq('caregiver_user_id', userId)
-    .eq('status', 'pending');
-
-  const pendingWelfareSet = new Set((confirmations ?? []).map(c => c.monitored_user_id));
-
-  return (rows as CaregiverRow[]).map(caregiver => ({
-    caregiver,
-    lastCheckInAt: latestCheckIn.get(caregiver.user_id) ?? null,
-    monitoredPersonName: profileMap.get(caregiver.user_id)?.name ?? null,
-    frequencyDays: profileMap.get(caregiver.user_id)?.frequencyDays ?? 1,
-    hasPendingWelfareCheck: pendingWelfareSet.has(caregiver.user_id),
-  }));
+  return (rows as CaregiverRow[]).flatMap(caregiver => {
+    const status = byMember.get(caregiver.user_id);
+    if (!status) return []; // The relationship may have been revoked since the first query.
+    return [{
+      caregiver,
+      lastCheckInAt: status.last_check_in_at,
+      monitoredPersonName: status.monitored_person_name,
+      frequencyDays: status.frequency_days,
+      hasPendingWelfareCheck: status.state === 'pending',
+      welfareEventId: status.escalation_event_id,
+    }];
+  });
 }

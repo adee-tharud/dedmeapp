@@ -7,7 +7,7 @@
  * gate every tab/onboarding route behind a session check.
  */
 import { useEffect } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { ActivityIndicator, AppState, Text, View, StyleSheet } from 'react-native';
 import { Stack, router, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -18,6 +18,9 @@ import { AuthProvider, useAuth } from '@/features/auth/AuthContext';
 import { queryClient } from '@/lib/queryClient';
 import { useRegisterPushToken } from '@/features/notifications';
 import { getAuthRedirect } from '@/features/auth/navigation.utils';
+import { caregiverKeys } from '@/features/contacts/caregivers.hooks';
+import { VaultProvider } from '@/features/messages/VaultProvider';
+import { welfareCheckKeys } from '@/features/welfare-check/welfare-check.hooks';
 
 // Prevent native splash screen from hiding until auth hydration completes
 SplashScreen.preventAutoHideAsync().catch(() => {
@@ -36,6 +39,7 @@ Notifications.setNotificationHandler({
   }),
 });
 
+const WELFARE_EVENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WELFARE_CHECK_URL = /^peartap:\/\/welfare-check\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
 
 /** Routes only the exact, expected notification URL shape after authentication. */
@@ -50,9 +54,13 @@ function useNotificationObserver(isAuthenticated: boolean) {
       const match = WELFARE_CHECK_URL.exec(url);
       if (!match) return;
 
+      const eventId = notification.request.content.data?.escalationEventId;
       router.push({
         pathname: '/welfare-check/[userId]',
-        params: { userId: match[1] },
+        params: {
+          userId: match[1],
+          eventId: typeof eventId === 'string' && WELFARE_EVENT_ID.test(eventId) ? eventId : undefined,
+        },
       });
     };
 
@@ -73,7 +81,7 @@ function useNotificationObserver(isAuthenticated: boolean) {
 
 /** Inner component that can use the auth context provided above it. */
 function RootNavigator() {
-  const { session, isLoading, onboardingStatus, hasRegistered, userRole, pendingCaregiverInvite } = useAuth();
+  const { session, isLoading, safetySessionCheckUnavailable, onboardingStatus, hasRegistered, userRole, pendingCaregiverInvite } = useAuth();
   const segments: readonly string[] = useSegments();
   const [segment, screen] = segments;
   const router = useRouter();
@@ -87,10 +95,21 @@ function RootNavigator() {
   useRegisterPushToken(onboardingStatus === 'pending_deletion' ? '' : session?.user?.id ?? '');
   useNotificationObserver(Boolean(session) && onboardingStatus !== 'pending_deletion');
 
+  const caregiverId = userRole === 'caregiver' && onboardingStatus !== 'pending_deletion' ? session?.user.id : undefined;
   useEffect(() => {
-    if (isLoading || (session && (onboardingStatus === null || userRole === null))) return;
+    if (!caregiverId) return;
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'active') return;
+      void queryClient.invalidateQueries({ queryKey: caregiverKeys.watch(caregiverId) });
+      void queryClient.invalidateQueries({ queryKey: welfareCheckKeys.all });
+    });
+    return () => subscription.remove();
+  }, [caregiverId]);
 
-    if (authRedirect) router.replace(authRedirect);
+  useEffect(() => {
+    if (!safetySessionCheckUnavailable && (isLoading || (session && (onboardingStatus === null || userRole === null)))) return;
+
+    if (authRedirect && !safetySessionCheckUnavailable) router.replace(authRedirect);
 
     // Dismiss the splash screen after the destination route has mounted and rendered
     const timer = setTimeout(() => {
@@ -98,7 +117,7 @@ function RootNavigator() {
     }, 60);
 
     return () => clearTimeout(timer);
-  }, [authRedirect, session, isLoading, onboardingStatus, userRole, segment, router]);
+  }, [authRedirect, session, isLoading, safetySessionCheckUnavailable, onboardingStatus, userRole, segment, router]);
 
   const concealPrivateScreen = isLoading || Boolean(session && (onboardingStatus === null || userRole === null)) || Boolean(authRedirect);
 
@@ -121,6 +140,7 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="invite-caregiver" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings/rhythm" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="settings/vault-pin" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings/privacy" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="safety-plan" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="welfare-check/[userId]" options={{ animation: 'slide_from_right' }} />
@@ -128,7 +148,15 @@ function RootNavigator() {
         <Stack.Screen name="message/new" options={{ animation: 'slide_from_right' }} />
       </Stack>
       </View>
-      {concealPrivateScreen ? <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.sky.bg, zIndex: 1000 }]} accessible accessibilityViewIsModal accessibilityRole="progressbar" accessibilityLabel="Loading account" /> : null}
+      {concealPrivateScreen ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.sky.bg, zIndex: 1000, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 }]}
+          accessible accessibilityViewIsModal accessibilityRole="progressbar" accessibilityLabel={safetySessionCheckUnavailable ? 'Verifying your account. Check your connection.' : 'Loading account'}>
+          {safetySessionCheckUnavailable && <>
+            <ActivityIndicator color={colors.brand[700]} />
+            <Text style={{ color: colors.brand[900], textAlign: 'center' }}>Verifying your account. Check your internet connection.</Text>
+          </>}
+        </View>
+      ) : null}
     </>
   );
 }
@@ -137,7 +165,9 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <RootNavigator />
+        <VaultProvider>
+          <RootNavigator />
+        </VaultProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

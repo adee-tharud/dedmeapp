@@ -60,6 +60,7 @@ export function useMessage(id: string, userId: string) {
 export function useCreateMessage(userId: string) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: messageKeys.all,
     mutationFn: (input: CreateMessageInput) => createMessage(input),
     onError: (error) => {
       if (error instanceof AccountLimitError) {
@@ -77,6 +78,7 @@ export function useCreateMessage(userId: string) {
 export function useUpdateMessage(userId: string) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: messageKeys.all,
     mutationFn: ({ id, updates }: { id: string; updates: UpdateMessageInput }) =>
       updateMessage(id, userId, updates),
     onSuccess: (data) => {
@@ -89,6 +91,7 @@ export function useUpdateMessage(userId: string) {
 export function useDeleteMessage(userId: string) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: messageKeys.all,
     mutationFn: (id: string) => deleteMessage(id, userId),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: messageKeys.byUser(userId) });
@@ -100,6 +103,7 @@ export function useDeleteMessage(userId: string) {
 export function useActivateMessage(userId: string) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: messageKeys.all,
     mutationFn: (id: string) => activateMessage(id, userId),
     onSuccess: (_data, id) => {
       qc.invalidateQueries({ queryKey: messageKeys.byUser(userId) });

@@ -7,7 +7,6 @@ import {
   ScrollView,
   Switch,
   Alert,
-  ActivityIndicator,
   Modal,
   Pressable,
   KeyboardAvoidingView,
@@ -21,6 +20,7 @@ import { EditLabel } from '@/components/common';
 import { BottomSheetPanel, bottomSheetLayout } from '@/components/ui/BottomSheetPanel';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { AccountDeletionForm } from '@/features/auth/AccountDeletionForm';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useProfile, useSignOut } from '@/features/auth';
@@ -153,12 +153,15 @@ export default function SettingsScreen() {
     );
   };
 
-  const closeLogout = () => setLogoutVisible(false);
+  const closeLogout = () => {
+    if (!signOutMutation.isPending) setLogoutVisible(false);
+  };
 
   const confirmLogout = () => {
-    closeLogout();
+    if (signOutMutation.isPending) return;
     signOutMutation.mutate(undefined, {
       onSuccess: ({ pushReleased }) => {
+        setLogoutVisible(false);
         router.replace('/(auth)/sign-in');
         if (!pushReleased) {
           Alert.alert('Device notifications are pending', 'This device may still receive alerts from your previous account. When you are back online, sign in to that account and log out again before sharing this device.');
@@ -192,7 +195,7 @@ export default function SettingsScreen() {
           {/* Avatar */}
           <View style={styles.avatar}>
             {profileLoading ? (
-              <ActivityIndicator color={colors.white} size="small" />
+              <ButtonSpinner color={colors.white} />
             ) : (
               <Text style={styles.avatarText}>{avatarLetter}</Text>
             )}
@@ -294,7 +297,7 @@ export default function SettingsScreen() {
             >
               <View style={[styles.rowIcon, { backgroundColor: colors.surface.dangerSubtle }]}>
                 {signOutMutation.isPending ? (
-                  <ActivityIndicator size="small" color={colors.danger} />
+                  <ButtonSpinner color={colors.danger} />
                 ) : (
                   <MaterialCommunityIcons name="door-open" size={18} color={colors.danger} />
                 )}
@@ -343,8 +346,8 @@ export default function SettingsScreen() {
             onClose={closeLogout}
           >
             <View style={bottomSheetLayout.actions}>
-              <Button label="Log out" variant="danger" onPress={confirmLogout} disabled={signOutMutation.isPending} />
-              <Button label="Cancel" variant="ghost" onPress={closeLogout} />
+              <Button label="Log out" variant="danger" onPress={confirmLogout} loading={signOutMutation.isPending} />
+              <Button label="Cancel" variant="ghost" onPress={closeLogout} disabled={signOutMutation.isPending} />
             </View>
           </BottomSheetPanel>
         </View>

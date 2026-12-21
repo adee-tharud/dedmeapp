@@ -30,7 +30,7 @@ export function getAuthRedirect(state: NavigationState) {
   if (authenticated && onboardingStatus === 'incomplete' && segment !== '(onboarding)') {
     return '/(onboarding)/role-select';
   }
-  if (authenticated && onboardingStatus === 'complete' && segment === 'invite-caregiver' && userRole === 'caregiver') {
+  if (authenticated && onboardingStatus === 'complete' && userRole === 'caregiver' && (segment === 'invite-caregiver' || segment === 'message' || (segment === '(tabs)' && screen === 'messages'))) {
     return '/(tabs)/caregiver-home';
   }
   if (authenticated && onboardingStatus === 'complete'

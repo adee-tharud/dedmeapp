@@ -84,6 +84,23 @@ password verification; do not re-enable monitoring as a generic error workaround
 If Storage is added later, remove or transfer owned objects through the Storage
 API before deleting Auth; never delete only its metadata in SQL.
 
+## Push registration limits
+
+Each account can enroll up to five notification devices. New registrations,
+reactivations and other registration changes are limited to ten per ten-minute
+window and twenty per 24-hour window. An ordinary refresh of an active device
+does not consume this quota. The worker contacts at most five devices per
+recipient and claims at most twenty due deliveries per recipient in each batch.
+
+Expo-confirmed invalid registrations stop receiving pushes and free a slot on
+the owner's next enrollment. A registration last refreshed more than 365 days
+ago can give up its slot when its owner is enrolling a new device at capacity.
+Both retain the existing token ownership reservation. Working registrations
+remain eligible for safety alerts regardless of how long the app stays closed.
+If all five slots are in use, the account owner can sign out on an unused device
+and retry registration. Legacy over-cap accounts retain their stored records;
+the five most recently registered devices receive notifications.
+
 ## Recovery abuse and production rollout
 
 Each reset attempt has an independent random challenge, code hash, guess budget,

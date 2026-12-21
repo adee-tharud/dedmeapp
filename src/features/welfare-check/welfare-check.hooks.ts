@@ -16,8 +16,9 @@ import { checkInKeys } from '@/features/checkin/checkin.service';
 // ── Query keys ─────────────────────────────────────────────────────────────────
 
 export const welfareCheckKeys = {
-  pending: (monitoredUserId: string, caregiverUserId: string) =>
-    ['welfare-check', 'pending', monitoredUserId, caregiverUserId] as const,
+  all: ['welfare-check'] as const,
+  pending: (monitoredUserId: string, caregiverUserId: string, escalationEventId?: string) =>
+    ['welfare-check', 'pending', monitoredUserId, caregiverUserId, escalationEventId ?? null] as const,
 };
 
 // ── Hooks ──────────────────────────────────────────────────────────────────────
@@ -29,15 +30,17 @@ export const welfareCheckKeys = {
 export function usePendingWelfareCheck(
   monitoredUserId: string,
   caregiverUserId: string,
+  escalationEventId?: string,
 ) {
   return useQuery({
-    queryKey: welfareCheckKeys.pending(monitoredUserId, caregiverUserId),
-    queryFn:  () => getPendingWelfareCheck(monitoredUserId, caregiverUserId),
+    queryKey: welfareCheckKeys.pending(monitoredUserId, caregiverUserId, escalationEventId),
+    queryFn:  () => getPendingWelfareCheck(monitoredUserId, caregiverUserId, escalationEventId),
     // Disable if either ID is missing (screen has not mounted yet)
     enabled:  Boolean(monitoredUserId && caregiverUserId),
-    // Re-fetch every 60s so the countdown stays accurate and we detect
-    // if another caregiver already responded
-    refetchInterval: 60_000,
+    // Detect a new member check-in or resolution even while this screen is open.
+    staleTime: 0,
+    refetchInterval: 15_000,
+    refetchOnMount: 'always',
   });
 }
 
@@ -59,11 +62,11 @@ export function useSubmitWelfareCheck(caregiverUserId: string) {
       confirmationId: string;
       decision: WelfareDecision;
     }) => submitWelfareCheck(caregiverUserId, confirmationId, decision),
-    onSuccess: () => {
-      // Invalidate queries so caregiver-home immediately updates to "Checked in"
+    onSettled: () => {
+      // A late response can be rejected because the member has already checked in. Refresh in either case.
       queryClient.invalidateQueries({ queryKey: caregiverKeys.all });
       queryClient.invalidateQueries({ queryKey: checkInKeys.all });
-      queryClient.invalidateQueries({ queryKey: ['welfare-check'] });
+      queryClient.invalidateQueries({ queryKey: welfareCheckKeys.all });
     },
   });
 }

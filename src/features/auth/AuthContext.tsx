@@ -13,7 +13,7 @@ import React, {
   type ReactNode,
 } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
-import type { Session, User } from '@supabase/supabase-js';
+import type { RealtimeChannel, Session, User } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import {
   recordSessionStart,
@@ -28,6 +28,7 @@ import { getOnboardingStatus, syncProfileTimeZone, type OnboardingStatus } from 
 import { getCachedCheckIn, checkInKeys } from '@/features/checkin';
 import { queryClient } from '@/lib/queryClient';
 import { signOutWithPushHandoff } from '@/features/notifications';
+import { lockVault } from '@/features/messages/vault.service';
 import { useDraftStore } from '@/features/messages/messages.draft.store';
 
 interface AuthState {
@@ -35,6 +36,8 @@ interface AuthState {
   user: User | null;
   /** True while the initial session is being loaded and validated from SecureStore */
   isLoading: boolean;
+  safetySessionCheckUnavailable: boolean;
+  requiresSafetySignIn: boolean;
   /** Server-backed setup state. Null only while account state is being resolved. */
   onboardingStatus: OnboardingStatus | null;
   /** Refreshes the server-backed setup state after an onboarding action. */
@@ -51,6 +54,8 @@ const AuthContext = createContext<AuthState>({
   session: null,
   user: null,
   isLoading: true,
+  safetySessionCheckUnavailable: false,
+  requiresSafetySignIn: false,
   onboardingStatus: null,
   refreshOnboardingStatus: async () => 'incomplete',
   refreshUserRole: async () => null,
@@ -87,6 +92,8 @@ async function resolveUserRole(userId: string): Promise<'caregiver' | 'user' | n
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [safetySessionCheckUnavailable, setSafetySessionCheckUnavailable] = useState(false);
+  const [requiresSafetySignIn, setRequiresSafetySignIn] = useState(false);
   const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
   const [hasRegistered, setHasRegisteredState] = useState(false);
   const [userRole, setUserRole] = useState<'caregiver' | 'user' | null>(null);
@@ -96,41 +103,130 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let mounted = true;
     let revision = 0;
+    let observedSession: Session | null = null;
+    let hydrating = false;
+    let needsHydration = false;
+    let polling = false;
+    let forcingLogout = false;
+    let foreground = AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
+    let safetyChannel: RealtimeChannel | null = null;
+    let watchedUserId: string | null = null;
     const current = (version: number) => mounted && version === revision;
 
+    const clearPrivateState = () => {
+      lockVault();
+      useDraftStore.getState().bindToUser(null);
+      void queryClient.cancelQueries();
+      queryClient.clear();
+      setSession(null);
+      setOnboardingStatus(null);
+      setUserRole(null);
+    };
+
+    const watchSafetyRequirement = (userId: string | null) => {
+      if (watchedUserId === userId) return;
+      if (safetyChannel) void supabase.removeChannel(safetyChannel);
+      safetyChannel = null;
+      watchedUserId = userId;
+      if (!userId) return;
+      safetyChannel = supabase.channel(`safety-session-${userId}-${revision}`)
+        .on('postgres_changes', {
+          event: '*', schema: 'public', table: 'safety_session_requirements', filter: `user_id=eq.${userId}`,
+        }, () => {
+          if (!mounted || observedSession?.user.id !== userId || forcingLogout) return;
+          setIsLoading(true);
+          enqueue('SAFETY_REQUIREMENT', observedSession);
+        })
+        .subscribe();
+    };
+
+    const expireSession = async (version: number, nextSession: Session, safety: boolean) => {
+      if (!current(version) || forcingLogout) return;
+      forcingLogout = true;
+      observedSession = null;
+      needsHydration = false;
+      setSafetySessionCheckUnavailable(false);
+      setIsLoading(true);
+      clearPrivateState();
+      if (safety) {
+        setRequiresSafetySignIn(true);
+        setHasRegisteredState(true);
+        void setHasRegistered(true).catch(() => {});
+      }
+      watchSafetyRequirement(null);
+      try {
+        await signOutWithPushHandoff(nextSession.user.id, async () => {
+          if (!current(version)) return;
+          await clearSessionMetadata();
+          if (!current(version)) return;
+          // Each revoked device clears its own session. A user's newer sign-in
+          // on another device must survive this delayed logout.
+          const { error } = await supabase.auth.signOut({ scope: safety ? 'local' : 'global' });
+          if (error) throw error;
+        });
+      } catch (error) {
+        console.warn('[Auth] Could not finish expired session cleanup:', error);
+      } finally {
+        if (current(version)) {
+          forcingLogout = false;
+          setIsLoading(false);
+        }
+      }
+    };
+
+    const validateSafetySession = async (version: number, nextSession: Session) => {
+      try {
+        const { data, error } = await supabase.rpc('safety_session_allowed');
+        if (!current(version)) return false;
+        if (error || typeof data !== 'boolean') throw error ?? new Error('Missing session status.');
+        if (!data) {
+          await expireSession(version, nextSession, true);
+          return false;
+        }
+        setSafetySessionCheckUnavailable(false);
+        return true;
+      } catch {
+        // A returning device must verify the server's safety boundary before
+        // displaying any previous session's private content.
+        if (current(version)) {
+          needsHydration = true;
+          setSafetySessionCheckUnavailable(true);
+          setIsLoading(true);
+        }
+        return false;
+      }
+    };
+
     const enqueue = (_event: string, nextSession: Session | null) => {
-      if (!mounted) return;
+      if (!mounted || (forcingLogout && nextSession)) return;
       const version = ++revision;
+      observedSession = nextSession;
+      needsHydration = Boolean(nextSession);
+      hydrating = Boolean(nextSession);
       const nextOwner = nextSession?.user.id ?? null;
       if (useDraftStore.getState().ownerId !== nextOwner) {
+        clearPrivateState();
         useDraftStore.getState().bindToUser(nextOwner);
-        void queryClient.cancelQueries();
-        queryClient.clear();
-        setSession(null);
-        setOnboardingStatus(null);
-        setUserRole(null);
         setIsLoading(true);
       }
       if (!nextSession) {
-        setSession(null); setOnboardingStatus(null); setUserRole(null); setIsLoading(false);
+        forcingLogout = false;
+        clearPrivateState();
+        setSafetySessionCheckUnavailable(false);
+        setIsLoading(false);
       }
       // Supabase holds its auth lock inside the callback. All awaited auth and
       // profile operations run in a later task, outside that lock.
       setTimeout(() => {
         void (async () => {
           if (!current(version)) return;
+          watchSafetyRequirement(nextOwner);
           if (!nextSession) { await clearSessionMetadata(); return; }
+          if (!await validateSafetySession(version, nextSession) || !current(version)) return;
           const expired = await isSessionExpired();
           if (!current(version)) return;
           if (expired) {
-            useDraftStore.getState().bindToUser(null);
-            void queryClient.cancelQueries(); queryClient.clear();
-            await signOutWithPushHandoff(nextSession.user.id, async () => {
-              if (!current(version)) return;
-              await clearSessionMetadata();
-              if (!current(version)) return;
-              await supabase.auth.signOut();
-            });
+            await expireSession(version, nextSession, false);
             return;
           }
           const startTime = await getSessionStartTime();
@@ -143,8 +239,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (role) await setLastUserRole(role);
           await setHasRegistered(true);
           if (!current(version)) return;
+          // The welfare event may have committed while profile data was loading.
+          if (!await validateSafetySession(version, nextSession) || !current(version)) return;
+          needsHydration = false;
+          setRequiresSafetySignIn(false);
           setSession(nextSession); setOnboardingStatus(status); setUserRole(role);
-          setHasRegisteredState(true); setIsLoading(false);
+          setHasRegisteredState(true); setIsLoading(!foreground);
           if (cachedTimestamp && status !== 'pending_deletion') {
             queryClient.setQueryData(checkInKeys.latest(nextSession.user.id), {
               id: 'cached', user_id: nextSession.user.id, checked_in_at: cachedTimestamp, created_at: cachedTimestamp,
@@ -153,11 +253,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         })().catch(error => {
           console.error('[Auth] Could not resolve account state:', error);
           if (current(version)) {
-            useDraftStore.getState().bindToUser(null);
-            queryClient.clear();
-            setSession(null); setOnboardingStatus(null); setUserRole(null); setIsLoading(false);
+            clearPrivateState();
+            setIsLoading(false);
           }
-        });
+        }).finally(() => { if (current(version)) hydrating = false; });
       }, 0);
     };
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => enqueue(event, nextSession));
@@ -169,13 +268,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }).catch(() => { if (mounted && revision === 0) enqueue('INITIAL_SESSION', null); });
 
     const appStateSubscription = AppState.addEventListener('change', (state: AppStateStatus) => {
-      if (state !== 'active') return;
+      foreground = state === 'active';
+      if (observedSession) setIsLoading(true);
+      if (!foreground) return;
       const version = revision;
       void supabase.auth.getSession().then(({ data }) => {
         if (current(version)) enqueue('INITIAL_SESSION', data.session);
+      }).catch(() => {
+        if (current(version) && observedSession) {
+          needsHydration = true;
+          setSafetySessionCheckUnavailable(true);
+        }
       });
     });
-    return () => { mounted = false; revision++; subscription.unsubscribe(); appStateSubscription.remove(); };
+
+    // Realtime gives connected devices the immediate signal. Periodic checks
+    // cover an unavailable or disconnected channel and retry offline startup.
+    const pollTimer = setInterval(() => {
+      if (!foreground || !observedSession || hydrating || polling || forcingLogout) return;
+      if (needsHydration) {
+        enqueue('SAFETY_RECHECK', observedSession);
+        return;
+      }
+      polling = true;
+      const version = revision;
+      void validateSafetySession(version, observedSession).finally(() => { polling = false; });
+    }, 10_000);
+    return () => {
+      mounted = false;
+      revision++;
+      clearInterval(pollTimer);
+      subscription.unsubscribe();
+      appStateSubscription.remove();
+      if (safetyChannel) void supabase.removeChannel(safetyChannel);
+    };
   }, []);
 
   // Keep the server-side reminder schedule aligned with the member's local
@@ -222,6 +348,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         session,
         user: session?.user ?? null,
         isLoading,
+        safetySessionCheckUnavailable,
+        requiresSafetySignIn,
         onboardingStatus,
         refreshOnboardingStatus,
         refreshUserRole,

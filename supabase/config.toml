@@ -398,6 +398,10 @@ verify_jwt = false
 [functions.delete-account]
 verify_jwt = false
 
+# Redeems a single-use scheduler credential using a private database RPC.
+[functions.check-missed-checkins]
+verify_jwt = false
+
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 
@@ -430,3 +434,7 @@ enabled = true
 # formatted with uppercase keywords, indent 2, max width 180, trailing commas,
 # and column/key alignment. Set to "null" to emit raw, unformatted SQL.
 # format_options = "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":180,\"commaStyle\":\"trailing\"}"
+
+# Verifies the caller with Auth and checks the session against the safety boundary.
+[functions.secret-message-vault]
+verify_jwt = false

@@ -16,6 +16,7 @@ import {
 import { Redirect, router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 import { finishPendingSignup, useAuth } from '@/features/auth';
 
@@ -79,6 +80,7 @@ export default function RoleSelectScreen() {
   const verifiedEmail = user?.email;
   const canContinue = !!verifiedId && (!verifiedEmail || (nameSave?.userId === verifiedId && nameSave.saved));
   const nameSaveFailed = !!verifiedId && nameSave?.userId === verifiedId && !nameSave.saved;
+  const finishingSignup = !canContinue && !nameSaveFailed;
 
   useEffect(() => {
     if (!verifiedId || !verifiedEmail) return;
@@ -190,10 +192,13 @@ export default function RoleSelectScreen() {
           disabled={!nameSaveFailed && (!selected || !canContinue)}
           activeOpacity={0.88}
           accessibilityRole="button"
+          accessibilityLabel={nameSaveFailed ? 'Retry saving name' : finishingSignup ? 'Finishing signup' : 'Continue'}
+          accessibilityState={{ disabled: !nameSaveFailed && (!selected || !canContinue), busy: finishingSignup }}
         >
-          <Text style={styles.btnText}>
-            {nameSaveFailed ? 'Retry saving name' : canContinue ? 'Continue' : 'Finishing signup…'}
+          <Text style={[styles.btnText, finishingSignup && { opacity: 0 }]} aria-hidden={finishingSignup}>
+            {nameSaveFailed ? 'Retry saving name' : 'Continue'}
           </Text>
+          {finishingSignup && <ButtonSpinner color={colors.white} overlay />}
         </TouchableOpacity>
 
         {/* ── Footer note ──────────────────────────────────────────────── */}

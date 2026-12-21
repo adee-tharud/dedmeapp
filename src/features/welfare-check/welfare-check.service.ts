@@ -2,8 +2,8 @@
  * Welfare-check service — caregiver-side API for the Stage 3 confirmation gate.
  *
  * Functions:
- *   getPendingWelfareCheck — fetches the open confirmation row for this
- *     caregiver/monitored-person pair (status = 'pending').
+ *   getPendingWelfareCheck — reads the effective status of the selected
+ *     safety cycle, including resolution by a member check-in.
  *
  *   submitWelfareCheck — updates the caregiver's confirmation row to
  *     'person_okay' or 'person_not_okay'. The Edge Function processes
@@ -14,6 +14,7 @@
  * pending-to-decision transition; there is intentionally no table-update fallback.
  */
 import { supabase } from '@/lib/supabase';
+import type { Database } from '@/types/database';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -24,12 +25,13 @@ export interface PendingConfirmation {
   monitored_user_id: string;
   /** Name from the monitored person's profile — joined by the service */
   monitored_person_name: string | null;
-  status: 'pending' | 'person_okay' | 'person_not_okay';
+  status: 'pending';
   deadline_at: string;
   created_at: string;
 }
 
-export type WelfareCheckState = 'pending' | 'resolved' | 'not_requested';
+type CaregiverWelfareStatus = Database['public']['Functions']['caregiver_welfare_status']['Returns'][number];
+export type WelfareCheckState = CaregiverWelfareStatus['state'];
 
 export interface WelfareCheckResult {
   confirmation: PendingConfirmation | null;
@@ -39,79 +41,45 @@ export interface WelfareCheckResult {
 
 // ── Queries ────────────────────────────────────────────────────────────────────
 
-/**
- * Returns the status and confirmation row for the given caregiver + monitored user pair.
- *
- * Distinguishes between:
- *   - 'pending'       = active welfare check awaiting response
- *   - 'resolved'      = previously completed ('person_okay' or 'person_not_okay')
- *   - 'not_requested' = monitored person is in Stage 1/2 reminder period (no Stage 3 yet)
- */
+/** Read the effective state of the caregiver's linked safety cycles in one server snapshot. */
+export async function getCaregiverWelfareStatuses(monitoredUserId?: string, escalationEventId?: string): Promise<CaregiverWelfareStatus[]> {
+  const { data, error } = await supabase.rpc('caregiver_welfare_status', {
+    p_monitored_user_id: monitoredUserId,
+    p_escalation_event_id: escalationEventId,
+  });
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}
+
+/** Return a current welfare request, or its effective resolution for an older notification. */
 export async function getPendingWelfareCheck(
   monitoredUserId: string,
   caregiverUserId: string,
+  escalationEventId?: string,
 ): Promise<WelfareCheckResult | null> {
   if (!monitoredUserId || !caregiverUserId) return null;
 
-  // Fetch the monitored person's name
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('name')
-    .eq('id', monitoredUserId)
-    .maybeSingle();
+  const [welfare] = await getCaregiverWelfareStatuses(monitoredUserId, escalationEventId);
+  if (!welfare) return null;
 
-  const monitoredName = profile?.name ?? null;
-
-  // 1. Fetch pending confirmation row
-  const { data: pendingData, error: pendingError } = await supabase
-    .from('caregiver_confirmations')
-    .select('id, monitored_user_id, status, deadline_at, created_at')
-    .eq('monitored_user_id', monitoredUserId)
-    .eq('caregiver_user_id', caregiverUserId)
-    .eq('status', 'pending')
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (pendingError) {
-    console.error('[WelfareCheckService] getPendingWelfareCheck error:', pendingError.message);
-    throw new Error(pendingError.message);
+  if (welfare.state !== 'pending') {
+    return { confirmation: null, state: welfare.state, monitored_person_name: welfare.monitored_person_name };
+  }
+  if (!welfare.confirmation_id || !welfare.deadline_at || !welfare.confirmation_created_at) {
+    throw new Error('The welfare check could not be loaded.');
   }
 
-  if (pendingData) {
-    return {
-      confirmation: {
-        ...pendingData,
-        monitored_person_name: monitoredName,
-      },
-      state: 'pending',
-      monitored_person_name: monitoredName,
-    };
-  }
-
-  // 2. Check if a confirmation was previously resolved
-  const { data: pastData } = await supabase
-    .from('caregiver_confirmations')
-    .select('id, monitored_user_id, status, deadline_at, created_at')
-    .eq('monitored_user_id', monitoredUserId)
-    .eq('caregiver_user_id', caregiverUserId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (pastData && (pastData.status === 'person_okay' || pastData.status === 'person_not_okay')) {
-    return {
-      confirmation: null,
-      state: 'resolved',
-      monitored_person_name: monitoredName,
-    };
-  }
-
-  // 3. Otherwise, Stage 3 has not been reached yet
   return {
-    confirmation: null,
-    state: 'not_requested',
-    monitored_person_name: monitoredName,
+    state: 'pending',
+    monitored_person_name: welfare.monitored_person_name,
+    confirmation: {
+      id: welfare.confirmation_id,
+      monitored_user_id: welfare.monitored_user_id,
+      monitored_person_name: welfare.monitored_person_name,
+      status: 'pending',
+      deadline_at: welfare.deadline_at,
+      created_at: welfare.confirmation_created_at,
+    },
   };
 }
 

@@ -19,9 +19,11 @@ import { useCaregivers, useResendCaregiverInvite, useCancelCaregiverInvite, useR
 import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
 import { avatarInitial } from '@/utils';
 import { Button } from '@/components/ui/Button';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { BottomSheetPanel, bottomSheetLayout } from '@/components/ui/BottomSheetPanel';
 
 const RESEND_COOLDOWN_MS = 60 * 1000;
+const CIRCLE_NOTICE = 'Your circle receives welfare-check requests only when your safety plan escalates. They never receive daily notifications.';
 
 type CaregiverAction = { caregiverId: string; type: 'menu' | 'confirm' };
 
@@ -69,7 +71,7 @@ function avatarColors(index: number): { bg: string; text: string } {
     colors.avatar.blue,
     colors.avatar.orange,
     colors.avatar.purple,
-    colors.avatar.teal,
+    colors.avatar.green,
   ];
   return palette[index % palette.length];
 }
@@ -114,12 +116,14 @@ export default function ContactsScreen() {
   const handleCircleInfo = () => {
     Alert.alert(
       'Your Trusted Circle',
-      'Your circle receives welfare-check requests only when your safety plan escalates—never a daily stream of notifications.',
+      CIRCLE_NOTICE,
       [{ text: 'OK' }],
     );
   };
 
-  const closeCaregiverAction = () => setCaregiverAction(null);
+  const closeCaregiverAction = () => {
+    if (!revokeMutation.isPending) setCaregiverAction(null);
+  };
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -163,8 +167,8 @@ export default function ContactsScreen() {
 
         {/* ── Error ─────────────────────────────────────────────────────────  */}
         {isError && (
-          <TouchableOpacity style={styles.errorBanner} onPress={() => refetch()}>
-            <Ionicons name="alert-circle-outline" size={18} color={colors.surface.dangerText} />
+          <TouchableOpacity style={styles.errorBanner} onPress={() => refetch()} disabled={isFetching} accessibilityRole="button" accessibilityState={{ disabled: isFetching, busy: isFetching }}>
+            {isFetching ? <ButtonSpinner color={colors.surface.dangerText} /> : <Ionicons name="alert-circle-outline" size={18} color={colors.surface.dangerText} />}
             <Text style={styles.errorText}>Could not load contacts. Tap to retry.</Text>
           </TouchableOpacity>
         )}
@@ -209,7 +213,7 @@ export default function ContactsScreen() {
                         onPress={() => setCaregiverAction({ caregiverId: caregiver.id, type: 'menu' })}
                       >
                         {isRemoving ? (
-                          <ActivityIndicator size="small" color={colors.brand[700]} />
+                          <ButtonSpinner color={colors.brand[700]} />
                         ) : (
                           <Ionicons name="ellipsis-horizontal" size={18} color={colors.grey[600]} aria-hidden />
                         )}
@@ -287,6 +291,7 @@ export default function ContactsScreen() {
                           ? `Resend invitation to ${caregiver.name} available in ${resendCooldownSeconds} seconds`
                           : `Resend invitation to ${caregiver.name}`}
                         accessibilityHint="Resending replaces the previous invitation code."
+                        accessibilityState={{ disabled: isResending || isCoolingDown || isCancelling, busy: isResending }}
                         disabled={isResending || isCoolingDown || isCancelling}
                         onPress={() => {
                           resendMutation.mutate(caregiver.id, {
@@ -303,7 +308,7 @@ export default function ContactsScreen() {
                         }}
                       >
                         {isResending ? (
-                          <ActivityIndicator size="small" color={colors.brand[600]} />
+                          <ButtonSpinner color={colors.brand[700]} />
                         ) : (
                           <Text style={styles.inviteActionText}>
                             {isCoolingDown ? `Resend in ${resendCooldownSeconds}s` : 'Resend invite'}
@@ -314,7 +319,7 @@ export default function ContactsScreen() {
                         style={[styles.inviteAction, isCancelling && styles.inviteActionDisabled]}
                         accessibilityRole="button"
                         accessibilityLabel={`Cancel invitation to ${caregiver.name}`}
-                        accessibilityState={{ disabled: isCancelling || isResending }}
+                        accessibilityState={{ disabled: isCancelling || isResending, busy: isCancelling }}
                         disabled={isCancelling || isResending}
                         onPress={() => Alert.alert(
                           'Cancel invitation?',
@@ -329,7 +334,7 @@ export default function ContactsScreen() {
                           ],
                         )}
                       >
-                        {isCancelling ? <ActivityIndicator size="small" color={colors.surface.dangerText} /> : (
+                        {isCancelling ? <ButtonSpinner color={colors.surface.dangerText} /> : (
                           <Text style={[styles.inviteActionText, styles.cancelInviteText]}>Cancel invite</Text>
                         )}
                       </TouchableOpacity>
@@ -378,7 +383,7 @@ export default function ContactsScreen() {
           <View style={styles.welfareCard}>
             <Ionicons name="heart-outline" size={20} color={colors.brand[600]} style={styles.welfareIcon} />
             <Text style={styles.welfareCardText}>
-              Your circle receives welfare-check requests when your safety plan escalates—not a daily stream of notifications.
+              {CIRCLE_NOTICE}
             </Text>
           </View>
         </View>
@@ -398,6 +403,7 @@ export default function ContactsScreen() {
                 {isLastAcceptedCaregiver && (!atCapacity || hasPendingInvite) && (
                   <Button
                     label={hasPendingInvite ? 'View pending invitation' : 'Invite a replacement'}
+                    disabled={revokeMutation.isPending}
                     onPress={() => {
                       closeCaregiverAction();
                       if (hasPendingInvite) circleScroll.current?.scrollToEnd();
@@ -408,14 +414,16 @@ export default function ContactsScreen() {
                 <Button
                   label="Remove caregiver"
                   variant="danger"
+                  loading={revokeMutation.isPending}
                   onPress={() => {
-                    closeCaregiverAction();
+                    if (revokeMutation.isPending) return;
                     revokeMutation.mutate(removingCaregiver.id, {
+                      onSuccess: () => setCaregiverAction(null),
                       onError: error => Alert.alert('Could not remove caregiver', error.message),
                     });
                   }}
                 />
-                <Button label="Keep caregiver" variant="ghost" onPress={closeCaregiverAction} />
+                <Button label="Keep caregiver" variant="ghost" onPress={closeCaregiverAction} disabled={revokeMutation.isPending} />
               </View>
             </View>
           ) : (
