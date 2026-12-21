@@ -1,3 +1,4 @@
+import { VaultGate } from '@/components/messages/VaultGate';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Stack, router } from 'expo-router';
@@ -5,9 +6,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useMessageCount } from '@/features/messages';
 import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 
 export default function NewMessageLayout() {
+  return <VaultGate route="composer"><NewMessageLayoutContent /></VaultGate>;
+}
+
+function NewMessageLayoutContent() {
   const { user } = useAuth();
   const userId = user?.id ?? '';
   const count = useMessageCount(userId);
@@ -40,8 +46,8 @@ export default function NewMessageLayout() {
             </Text>
           )}
           {count.isError && (
-            <TouchableOpacity style={styles.button} onPress={() => { void count.refetch(); }} accessibilityRole="button" accessibilityLabel="Retry checking messages">
-              <Text style={styles.buttonText}>Try again</Text>
+            <TouchableOpacity style={styles.button} onPress={() => { void count.refetch(); }} disabled={count.isFetching} accessibilityRole="button" accessibilityLabel="Retry checking messages" accessibilityState={{ disabled: count.isFetching, busy: count.isFetching }}>
+              {count.isFetching ? <ButtonSpinner color={colors.brand[700]} /> : <Text style={styles.buttonText}>Try again</Text>}
             </TouchableOpacity>
           )}
           <TouchableOpacity style={styles.button} onPress={() => router.replace('/(tabs)/messages')} accessibilityRole="button" accessibilityLabel="Back to messages">

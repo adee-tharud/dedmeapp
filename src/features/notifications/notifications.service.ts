@@ -24,7 +24,7 @@ interface StoredPushTokenRegistration {
   handoffProof?: string;
 }
 
-type RegistrationResult = 'registered' | 'handoff_required' | 'unavailable';
+type RegistrationResult = 'registered' | 'handoff_required' | 'device_limit' | 'rate_limited' | 'unavailable';
 let pushOperation: Promise<unknown> = Promise.resolve();
 let registrationPauses = 0;
 let registrationRevision = 0;
@@ -116,7 +116,9 @@ export async function registerPushToken(
         p_expected_user_id: userId,
         p_handoff_proof: stored?.token === token ? stored.handoffProof ?? null : null,
       });
+      if (error?.code === 'PT409' && error.details === 'push_device_limit_reached') return 'device_limit';
       if (error?.code === 'PT409') return 'handoff_required';
+      if (error?.code === 'PT429') return 'rate_limited';
       if (error) throw error;
 
       await savePushTokenRegistration({ userId, token });

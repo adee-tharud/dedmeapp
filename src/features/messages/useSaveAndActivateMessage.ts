@@ -23,6 +23,7 @@ export function useSaveAndActivateMessage(userId: string) {
   const [stage, setStage] = useState<SaveStage>('saving');
 
   const mutation = useMutation({
+    mutationKey: messageKeys.all,
     mutationFn: async ({ activate, ...input }: MessageInput): Promise<DecryptedMessage> => {
       if (!userId) throw new Error('Please sign in before saving your message.');
       const generation = useDraftStore.getState().generation;
@@ -75,7 +76,7 @@ export function useSaveAndActivateMessage(userId: string) {
       return message;
     },
     onSuccess: (message) => {
-      if (useDraftStore.getState().ownerId === userId) {
+      if (useDraftStore.getState().ownerId === userId && savedDraft.current?.generation === useDraftStore.getState().generation) {
         queryClient.setQueryData(messageKeys.detail(message.id, userId), message);
       }
     },

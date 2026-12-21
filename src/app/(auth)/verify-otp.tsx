@@ -22,7 +22,6 @@ import {
   Animated,
   Platform,
   KeyboardAvoidingView,
-  ActivityIndicator,
   ScrollView,
   type TextInputInstance,
   type TextInputKeyPressEvent,
@@ -30,6 +29,7 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 import {
   getPendingSignup,
@@ -319,11 +319,11 @@ export default function VerifyOtpScreen() {
     setInfoMessage('');
 
     try {
+      const captchaToken = await requestCaptchaToken();
       if (isPasswordRecovery) {
-        await requestPasswordReset({ email });
+        await requestPasswordReset({ email, captchaToken });
         setRequestedAt(Date.now());
       } else {
-        const captchaToken = await requestCaptchaToken();
         setRequestedAt(await resendOtp(email, captchaToken));
       }
       setNow(Date.now());
@@ -443,12 +443,11 @@ export default function VerifyOtpScreen() {
                 onPress={handleResend}
                 disabled={isResending || isVerifying}
                 accessibilityLabel="Resend verification code"
+                accessibilityRole="button"
+                accessibilityState={{ disabled: isResending || isVerifying, busy: isResending }}
               >
-                {isResending ? (
-                  <ActivityIndicator size="small" color={colors.brand[600]} />
-                ) : (
-                  <Text style={styles.resendLink}>Resend code</Text>
-                )}
+                <Text style={[styles.resendLink, isResending && { opacity: 0 }]} aria-hidden={isResending}>Resend code</Text>
+                {isResending && <ButtonSpinner color={colors.brand[600]} overlay />}
               </TouchableOpacity>
             )}
           </View>
@@ -470,14 +469,6 @@ export default function VerifyOtpScreen() {
           {/* ── Spacer ───────────────────────────────────────────────────── */}
           <View style={styles.spacer} />
 
-          {/* ── Verifying spinner inline ──────────────────────────────────── */}
-          {isVerifying && (
-            <View style={styles.spinnerRow}>
-              <ActivityIndicator size="small" color={colors.brand[600]} />
-              <Text style={styles.spinnerText}>Verifying code…</Text>
-            </View>
-          )}
-
           {/* ── Verify button ────────────────────────────────────────────── */}
           <TouchableOpacity
             style={[styles.btn, (!isCodeFull || isVerifying || isResending) && styles.btnDisabled]}
@@ -486,8 +477,10 @@ export default function VerifyOtpScreen() {
             disabled={!isCodeFull || isVerifying || isResending}
             accessibilityRole="button"
             accessibilityLabel="Verify and continue"
+            accessibilityState={{ disabled: !isCodeFull || isVerifying || isResending, busy: isVerifying }}
           >
-            <Text style={styles.btnText}>Verify &amp; continue</Text>
+            <Text style={[styles.btnText, isVerifying && { opacity: 0 }]} aria-hidden={isVerifying}>Verify &amp; continue</Text>
+            {isVerifying && <ButtonSpinner color={colors.white} overlay />}
           </TouchableOpacity>
 
           {/* ── Footer hint ──────────────────────────────────────────────── */}
@@ -660,19 +653,6 @@ const styles = StyleSheet.create({
   infoBannerText: {
     fontSize: fontSizes.sm,
     color: colors.brand[800],
-    fontWeight: fontWeights.medium,
-  },
-
-  // Spinner
-  spinnerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing[2],
-  },
-  spinnerText: {
-    fontSize: fontSizes.sm,
-    color: colors.brand[600],
     fontWeight: fontWeights.medium,
   },
 

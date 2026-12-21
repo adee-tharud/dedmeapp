@@ -4,7 +4,7 @@
  * Implements Gap 1–6 of the Escalation & Notification System.
  *
  * Responsibilities:
- *  1. Validate incoming request is from the pg_cron scheduler (service-role token).
+ *  1. Redeem a short-lived, single-use token issued by the pg_cron scheduler.
  *  2. Query all users whose last check-in is overdue (Gap 1).
  *  3. For each overdue user, determine escalation stage using escalation_events (Gap 3).
  *  4. Stage 1 – Queue the first reminder and start the grace period.
@@ -24,8 +24,8 @@
  * Security:
  *  - Uses SERVICE_ROLE_KEY (Supabase secret) — bypasses RLS for cross-user reads.
  *  - Never exposes the service role key in logs or responses.
- *  - Incoming request is authenticated by comparing the Authorization Bearer token
- *    against the SERVICE_ROLE_KEY secret (pg_cron is configured to send it).
+ *  - Incoming requests redeem a dedicated, single-use scheduler credential.
+ *    The service-role key is used only by the internal database client.
  *
  * Deployment:
  *   Apply the database migrations before deploying this worker.
@@ -371,6 +371,7 @@ interface PushDestination {
   member_id: string;
   stage: 'stage_1' | 'stage_2' | 'stage_3';
   member_name: string;
+  event_id?: string;
 }
 
 type PushOutcome =
@@ -401,7 +402,10 @@ function pushPayload(destination: PushDestination): Record<string, unknown> {
     ...payload,
     title: '⚠️ Welfare Check Required',
     body: `${destination.member_name} has not checked in. Please check on them and confirm their status.`,
-    data: { url: `${APP_SCHEME}://welfare-check/${destination.member_id}` },
+    data: {
+      url: `${APP_SCHEME}://welfare-check/${destination.member_id}`,
+      ...(destination.event_id ? { escalationEventId: destination.event_id } : {}),
+    },
   };
 }
 
@@ -1254,6 +1258,18 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  if (req.method !== 'POST') {
+    return new Response(JSON.stringify({ error: 'Method not allowed.' }), {
+      status: 405, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const invocationToken = req.headers.get('X-PearTap-Worker-Token');
+  if (!invocationToken || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(invocationToken)) {
+    return new Response(JSON.stringify({ error: 'Unauthorized.' }), {
+      status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
 
   const startTime = Date.now();
   console.log('[check-missed-checkins] Invoked at', new Date().toISOString());
@@ -1269,6 +1285,27 @@ Deno.serve(async (req) => {
       );
     }
 
+    const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
+    const supabase = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    // Authorize before loading other secrets or doing any escalation work.
+    const { data: authorized, error: authorizationError } = await supabase.rpc('consume_safety_worker_invocation', {
+      p_token: invocationToken,
+    });
+    if (authorizationError) {
+      console.error('[check-missed-checkins] Scheduler authorization unavailable:', authorizationError.code);
+      return new Response(JSON.stringify({ error: 'Scheduler authorization unavailable.' }), {
+        status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (authorized !== true) {
+      return new Response(JSON.stringify({ error: 'Unauthorized.' }), {
+        status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     const resendApiKey = Deno.env.get('RESEND_API_KEY') ?? null;
     if (!resendApiKey) {
       // Stage 1 and Stage 2 are push-only. Do not suppress a safety reminder
@@ -1276,7 +1313,6 @@ Deno.serve(async (req) => {
       console.error('[check-missed-checkins] RESEND_API_KEY is not configured; email delivery is disabled.');
     }
 
-    const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
     const fromEmail = Deno.env.get('RESEND_FROM_EMAIL') || 'PearTap <noreply@qrmint.online>';
 
     // ── Load Escrow Private Key ──────────────────────────────────────────────
@@ -1303,30 +1339,6 @@ Deno.serve(async (req) => {
     } else {
       console.error('[check-missed-checkins] ESCROW_PRIVATE_KEY not configured — encrypted messages cannot be released.');
     }
-
-    // ── 2. Authenticate the incoming request ──────────────────────────────────
-    // pg_cron is configured to pass the service-role key as a Bearer token
-    // (see: supabase/migrations/*_add_pg_cron_job.sql).
-    // We validate it here so arbitrary external callers can't trigger escalations.
-    const authHeader = req.headers.get('Authorization') || '';
-    const incomingToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-
-    if (!incomingToken || incomingToken !== serviceRoleKey) {
-      console.warn('[check-missed-checkins] Unauthorized invocation — token mismatch.');
-      return new Response(
-        JSON.stringify({ error: 'Unauthorized.' }),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-
-    // ── 3. Initialize service-role Supabase client ────────────────────────────
-    // The service role bypasses ALL RLS policies — required for:
-    //   - Reading check_ins and profiles for all users
-    //   - Reading push_tokens for any user (RLS blocks anon key here)
-    //   - Writing to escalation_events without RLS restriction
-    const supabase = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
 
     // The database returns one latest check-in per enrolled member. Keyset
     // pages remain complete even when the history exceeds PostgREST's row cap.

@@ -1,3 +1,7 @@
+const successGreen = '#1A8A47';
+const successSurface = '#E6F9EE';
+const successBorder = '#C3EEDB';
+
 // ─── Color Palette ────────────────────────────────────────────────────────────
 export const colors = {
   // Brand blues (from the UI mockup)
@@ -40,30 +44,30 @@ export const colors = {
   },
 
   // Semantic
-  success:  '#22C55E',
+  success:  successGreen,
   warning:  '#F59E0B',
   danger:   '#EF4444',
   info:     '#3B82F6',
 
-  // Caregiver / Guardian teal palette
+  // Caregiver / Guardian green palette
   caregiver: {
-    50:  '#E0F7FA',
-    100: '#B2EBF2',
-    600: '#00ACC1',
-    700: '#00838F',
-    800: '#005F6B',
-    900: '#006064',
+    50:  successSurface,
+    100: successBorder,
+    600: successGreen,
+    700: successGreen,
+    800: successGreen,
+    900: successGreen,
   },
 
   // Surface & Semantic Variant tokens (backgrounds, borders, high-contrast text)
   surface: {
     // Success / Checked In
-    success:            '#E6F9EE',
-    successLight:       '#DCFCE7',
-    successTrack:       '#D1FAE5',
-    successBorder:      '#C3EEDB',
-    successText:        '#15803D',
-    successDark:        '#1A8A47',
+    success:            successSurface,
+    successLight:       successSurface,
+    successTrack:       successSurface,
+    successBorder:      successBorder,
+    successText:        successGreen,
+    successDark:        successGreen,
 
     // Danger / Alerts / Error
     danger:             '#FEF2F2',
@@ -80,10 +84,10 @@ export const colors = {
     warningDark:        '#A87820',
 
     // Caregiver / App Linked
-    caregiver:          '#E0F7FA',
-    caregiverBorder:    '#B2EBF2',
-    caregiverText:      '#00838F',
-    caregiverDark:      '#006064',
+    caregiver:          successSurface,
+    caregiverBorder:    successBorder,
+    caregiverText:      successGreen,
+    caregiverDark:      successGreen,
 
     // Info / Sent / Draft
     info:               '#E8F0FE',
@@ -99,11 +103,10 @@ export const colors = {
     blue:   { bg: '#DBEFFE', text: '#1A5FD5' },
     orange: { bg: '#FFF0E0', text: '#C07830' },
     purple: { bg: '#F0E8FF', text: '#7B2FBE' },
-    teal:   { bg: '#E0F7FA', text: '#00838F' },
     amber:  { bg: '#FFF7E0', text: '#A87820' },
     coral:  { bg: '#FBE9E7', text: '#BF360C' },
     violet: { bg: '#F0EBFF', text: '#9B6DFF' },
-    green:  { bg: '#F0FDF4', text: '#22C55E' },
+    green:  { bg: successSurface, text: successGreen },
   },
 
   // Brand Accents
@@ -214,7 +217,7 @@ export const shadows = {
     elevation: 2,
   },
   caregiver: {
-    shadowColor: '#005F6B',
+    shadowColor: successGreen,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 10,

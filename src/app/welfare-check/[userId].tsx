@@ -13,7 +13,7 @@
  * Deep-link setup note: `[userId]` maps to `useLocalSearchParams().userId`
  * because Expo Router uses file-based dynamic segments.
  */
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -24,10 +24,11 @@ import {
   ScrollView,
   Alert,
 } from 'react-native';
-import { useLocalSearchParams, router } from 'expo-router';
+import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { useAuth } from '@/features/auth/AuthContext';
 import { BackButton } from '@/components/common';
@@ -43,15 +44,20 @@ type Decision = 'person_okay' | 'person_not_okay';
 // ── Main screen ───────────────────────────────────────────────────────────────
 
 export default function WelfareCheckScreen() {
-  const { userId: monitoredUserId } = useLocalSearchParams<{ userId: string }>();
+  const { userId: monitoredUserId, eventId } = useLocalSearchParams<{ userId: string; eventId?: string }>();
   const { user }                    = useAuth();
   const caregiverUserId             = user?.id ?? '';
 
   // Fetch the open confirmation row
-  const { data: checkResult, isLoading, isError } = usePendingWelfareCheck(
+  const { data: checkResult, isLoading, isError, isFetching, refetch } = usePendingWelfareCheck(
     monitoredUserId ?? '',
     caregiverUserId,
+    eventId,
   );
+
+  useFocusEffect(useCallback(() => {
+    if (monitoredUserId && caregiverUserId) void refetch();
+  }, [monitoredUserId, caregiverUserId, refetch]));
 
   const confirmation = checkResult?.confirmation;
   const statusState  = checkResult?.state ?? 'not_requested';
@@ -61,6 +67,8 @@ export default function WelfareCheckScreen() {
     'Your contact';
 
   const submitMutation = useSubmitWelfareCheck(caregiverUserId);
+  const submittingOkay = submitMutation.isPending && submitMutation.variables?.decision === 'person_okay';
+  const submittingNotOkay = submitMutation.isPending && submitMutation.variables?.decision === 'person_not_okay';
 
   // ── Animations ──────────────────────────────────────────────────────────────
   const [fadeAnim]   = useState(() => new Animated.Value(0));
@@ -163,16 +171,31 @@ export default function WelfareCheckScreen() {
     );
   }
 
-  if (isError || statusState === 'not_requested') {
+  if (isError) {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={styles.centerState}>
+          <Ionicons name="alert-circle-outline" size={56} color={colors.danger} />
+          <Text style={styles.centerStateTitle}>Could not check welfare status</Text>
+          <Text style={styles.centerStateText}>Try again to get the latest update.</Text>
+          <TouchableOpacity style={styles.backBtn} onPress={() => { void refetch(); }} disabled={isFetching}
+            accessibilityRole="button" accessibilityLabel="Try again" accessibilityState={{ disabled: isFetching, busy: isFetching }}>
+            {isFetching ? <ButtonSpinner color={colors.white} /> : <Text style={styles.backBtnText}>Try again</Text>}
+          </TouchableOpacity>
+          <BackButton style={styles.centerBackButton} onPress={() => router.replace('/(tabs)/alerts')} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (statusState === 'not_requested') {
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.centerState}>
           <Ionicons name="shield-checkmark-outline" size={56} color={colors.brand[500]} />
           <Text style={styles.centerStateTitle}>No welfare check needed</Text>
           <Text style={styles.centerStateText}>
-            {monitoredName} has missed their regular check-in, but is currently in their initial reminder window.
-            {'\n\n'}
-            The system has sent them a direct reminder. If they do not check in after their grace period, you will receive an alert to check on them.
+            There is no active welfare check for {monitoredName} right now.
           </Text>
           <BackButton
             style={styles.centerBackButton}
@@ -183,14 +206,16 @@ export default function WelfareCheckScreen() {
     );
   }
 
-  if (statusState === 'resolved' || !confirmation) {
+  if (statusState === 'checked_in' || statusState === 'resolved' || !confirmation) {
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.centerState}>
           <Ionicons name="checkmark-circle-outline" size={56} color={colors.surface.successDark} />
-          <Text style={styles.centerStateTitle}>Already resolved</Text>
+          <Text style={styles.centerStateTitle}>{statusState === 'checked_in' ? 'They have checked in' : 'Already resolved'}</Text>
           <Text style={styles.centerStateText}>
-            This welfare check has already been responded to, or it may have expired.
+            {statusState === 'checked_in'
+              ? `${monitoredName} has checked in. No welfare check is required.`
+              : 'This welfare check has already been resolved.'}
           </Text>
           <TouchableOpacity
             style={styles.backBtn}
@@ -229,7 +254,7 @@ export default function WelfareCheckScreen() {
             <View style={styles.instructionRow}>
               <Ionicons name="call-outline" size={18} color={colors.brand[600]} style={styles.instrIcon} />
               <Text style={styles.instructionText}>
-                Please try to contact <Text style={styles.nameHighlight}>{monitoredName}</Text> directly — by phone, message, or in person.
+                Please try to contact <Text style={styles.nameHighlight}>{monitoredName}</Text> directly by phone, message, or in person.
               </Text>
             </View>
             <View style={[styles.instructionRow, { marginTop: spacing[3] }]}>
@@ -257,14 +282,18 @@ export default function WelfareCheckScreen() {
               onPress={() => handleDecision('person_okay')}
               disabled={submitMutation.isPending}
               activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="They're okay. I've confirmed they are safe and well."
+              accessibilityState={{ disabled: submitMutation.isPending, busy: submittingOkay }}
             >
-              <View style={styles.btnIconWrap}>
+              <View style={[styles.btnIconWrap, submittingOkay && styles.hidden]} aria-hidden={submittingOkay}>
                 <Ionicons name="checkmark-circle" size={26} color="#fff" />
               </View>
-              <View style={styles.btnTextWrap}>
+              <View style={[styles.btnTextWrap, submittingOkay && styles.hidden]} aria-hidden={submittingOkay}>
                 <Text style={styles.btnLabel}>They&apos;re okay</Text>
                 <Text style={styles.btnSub}>I&apos;ve confirmed they are safe and well</Text>
               </View>
+              {submittingOkay && <ButtonSpinner color={colors.white} overlay />}
             </TouchableOpacity>
 
             {/* ❌ Not okay */}
@@ -274,26 +303,22 @@ export default function WelfareCheckScreen() {
               onPress={() => handleDecision('person_not_okay')}
               disabled={submitMutation.isPending}
               activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="They need help. Send their emergency messages now."
+              accessibilityState={{ disabled: submitMutation.isPending, busy: submittingNotOkay }}
             >
-              <View style={[styles.btnIconWrap, styles.notOkayIconWrap]}>
+              <View style={[styles.btnIconWrap, styles.notOkayIconWrap, submittingNotOkay && styles.hidden]} aria-hidden={submittingNotOkay}>
                 <Ionicons name="alert-circle" size={26} color="#fff" />
               </View>
-              <View style={styles.btnTextWrap}>
+              <View style={[styles.btnTextWrap, submittingNotOkay && styles.hidden]} aria-hidden={submittingNotOkay}>
                 <Text style={[styles.btnLabel, styles.notOkayLabel]}>They need help</Text>
                 <Text style={[styles.btnSub, styles.notOkaySub]}>
                   Send their emergency messages now
                 </Text>
               </View>
+              {submittingNotOkay && <ButtonSpinner color={colors.surface.dangerText} overlay />}
             </TouchableOpacity>
           </View>
-
-          {submitMutation.isPending && (
-            <ActivityIndicator
-              size="small"
-              color={colors.brand[500]}
-              style={{ marginTop: spacing[4] }}
-            />
-          )}
 
           {/* ── Dismiss note ──────────────────────────────────────────────────── */}
           <Text style={styles.dismissNote}>
@@ -449,6 +474,7 @@ const styles = StyleSheet.create({
     gap: spacing[4],
     ...shadows.md,
   },
+  hidden: { opacity: 0 },
   btnDisabled: {
     opacity: 0.6,
   },

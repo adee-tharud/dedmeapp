@@ -7,7 +7,6 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   View,
   Text,
   TouchableOpacity,
@@ -19,6 +18,7 @@ import {
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Input } from '../../components/ui/Input';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing } from '../../theme/tokens';
 import { getPendingSignup, savePendingSignup, signUpSchema, signUp, useAuth } from '@/features/auth';
 import { AuthLegalNotice } from '@/features/auth/AuthLegalNotice';
@@ -194,12 +194,10 @@ export default function SignUpScreen() {
             accessibilityLabel={isResuming ? 'Continue verification' : 'Create account'}
             accessibilityState={{ busy: isLoading, disabled: !isFormValid || isLoading }}
           >
-            {isLoading && <ActivityIndicator size="small" color={colors.white} />}
-            <Text style={styles.btnText}>
-              {isResuming
-                ? (isLoading ? 'Opening verification…' : 'Continue verification')
-                : (isLoading ? 'Creating account…' : 'Create account')}
+            <Text style={[styles.btnText, isLoading && { opacity: 0 }]} aria-hidden={isLoading}>
+              {isResuming ? 'Continue verification' : 'Create account'}
             </Text>
+            {isLoading && <ButtonSpinner color={colors.white} overlay />}
           </TouchableOpacity>
 
           <AuthLegalNotice />

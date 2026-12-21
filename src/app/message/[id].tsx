@@ -1,3 +1,4 @@
+import { VaultGate } from '@/components/messages/VaultGate';
 /**
  * Message Detail screen — /message/[id]
  *
@@ -30,6 +31,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { useMessage, useActivateMessage, useDeleteMessage } from '@/features/messages';
 import { avatarInitial, formatRelativeDate } from '@/utils';
 import { Button } from '@/components/ui/Button';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { BackButton } from '@/components/common';
 import { messageTimingDescription, messageTimingLabel } from '@/features/messages/messages.timing';
 import { canActivateMessage, useMessageReadiness } from '@/features/messages/message-readiness';
@@ -76,6 +78,10 @@ const STATUS_CONFIG: Record<
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function MessageDetailScreen() {
+  return <VaultGate route="detail"><MessageDetailScreenContent /></VaultGate>;
+}
+
+function MessageDetailScreenContent() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useAuth();
   const userId = user?.id ?? '';
@@ -340,7 +346,7 @@ export default function MessageDetailScreen() {
           <View style={styles.actionsContainer}>
             <MessageReadinessNotice readiness={readiness.data} mode="activation" />
             {readiness.isError && (
-              <Button label="Retry checking activation requirements" variant="outline" onPress={() => { void readiness.refetch(); }} />
+              <Button label="Retry checking activation requirements" variant="outline" onPress={() => { void readiness.refetch(); }} loading={readiness.isFetching} />
             )}
             <Button
               label={activateMutation.isPending ? 'Activating…' : 'Activate Message'}
@@ -355,9 +361,10 @@ export default function MessageDetailScreen() {
               disabled={activateMutation.isPending || deleteMutation.isPending}
               accessibilityRole="button"
               accessibilityLabel="Delete draft message"
+              accessibilityState={{ disabled: activateMutation.isPending || deleteMutation.isPending, busy: deleteMutation.isPending }}
             >
               {deleteMutation.isPending ? (
-                <ActivityIndicator size="small" color={colors.danger} />
+                <ButtonSpinner color={colors.danger} />
               ) : (
                 <>
                   <Ionicons name="trash-outline" size={16} color={colors.danger} />

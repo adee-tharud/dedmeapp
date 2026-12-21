@@ -14,13 +14,13 @@ import {
   Animated,
   Dimensions,
   ScrollView,
-  ActivityIndicator,
 } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { EditLabel } from '@/components/common';
+import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { formatReminderTime } from '@/features/settings';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -167,9 +167,10 @@ export default function HomeScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={checkedIn ? 'Checked in' : 'I’m okay, tap to check in'}
                 disabled={checkedIn || checkInMutation.isPending || (isCheckInLoading && !latestCheckIn)}
+                accessibilityState={{ disabled: checkedIn || checkInMutation.isPending || (isCheckInLoading && !latestCheckIn), busy: checkInMutation.isPending || (isCheckInLoading && !latestCheckIn) }}
               >
                 {checkInMutation.isPending || (isCheckInLoading && !latestCheckIn) ? (
-                  <ActivityIndicator color={colors.brand[600]} size="large" />
+                  <ButtonSpinner color={colors.brand[600]} />
                 ) : checkedIn ? (
                   <View style={styles.btnContent}>
                     <Ionicons name="checkmark-circle-outline" size={46} color={colors.success} />
