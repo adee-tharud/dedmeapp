@@ -47,5 +47,8 @@ supabase/
 scripts/
 tests/
 
+# Marketing assets are not mobile build inputs
+/marketing/
+
 # Build metadata does not require a repository clone
 .git

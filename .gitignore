@@ -43,3 +43,5 @@ yarn-error.*
 
 # Private encrypted database backup and its local recovery key
 .private-backups/
+
+/marketing/
