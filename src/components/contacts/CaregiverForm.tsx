@@ -3,6 +3,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Input } from '@/components/ui/Input';
 import { ButtonSpinner } from '@/components/ui/ButtonSpinner';
+import { isOwnEmail, SELF_INVITE_ERROR } from '@/features/contacts/caregiver-email';
 import { colors, fontSizes, fontWeights, radii, spacing } from '@/theme/tokens';
 
 export interface CaregiverDetails {
@@ -15,6 +16,7 @@ export interface CaregiverDetails {
 const RELATIONSHIPS = ['Partner', 'Parent', 'Sibling', 'Sister', 'Brother', 'Friend', 'Child', 'Other'];
 
 interface CaregiverFormProps {
+  accountEmail: string | undefined;
   onSubmit: (details: CaregiverDetails) => Promise<void>;
   submitLabel: string;
   submittingLabel?: string;
@@ -23,14 +25,15 @@ interface CaregiverFormProps {
 }
 
 /** Shared by first-time setup and later invitations; the caller owns the save action. */
-export function CaregiverForm({ onSubmit, submitLabel, submittingLabel, submitting, disabled = false }: CaregiverFormProps) {
+export function CaregiverForm({ accountEmail, onSubmit, submitLabel, submittingLabel, submitting, disabled = false }: CaregiverFormProps) {
   const inFlight = useRef(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [relationship, setRelationship] = useState('');
   const [showRelationships, setShowRelationships] = useState(false);
-  const ready = !disabled && !submitting && name.trim().length > 0
+  const emailError = isOwnEmail(email, accountEmail) ? SELF_INVITE_ERROR : undefined;
+  const ready = !emailError && !disabled && !submitting && name.trim().length > 0
     && email.trim().length > 0 && relationship.length > 0;
   const buttonLabel = submitting ? submittingLabel : submitLabel;
 
@@ -60,6 +63,7 @@ export function CaregiverForm({ onSubmit, submitLabel, submittingLabel, submitti
         keyboardType="email-address"
         autoCapitalize="none"
         value={email}
+        error={emailError}
         onChangeText={setEmail}
         textContentType="emailAddress"
         suffix={<Ionicons name="mail-outline" size={18} color={colors.grey[400]} />}

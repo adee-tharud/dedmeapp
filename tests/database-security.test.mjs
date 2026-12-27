@@ -60,6 +60,43 @@ async function user({ monitoring = true } = {}) {
   await sql("UPDATE profiles SET onboarding_completed_at=now(),monitoring_enabled=$2,created_at=now()-interval '10 days' WHERE id=$1",[id,monitoring]);
   return { id, email };
 }
+test('signup and Circle reject self-invites before saving, including direct writes and edits', async () => {
+  const id = crypto.randomUUID();
+  const email = 'betteradepts@gmail.com';
+  await db.exec('RESET ROLE');
+  await sql('INSERT INTO auth.users(id,email) VALUES ($1,$2)', [id, email]);
+  await role('authenticated', id);
+  const add = address => sql("INSERT INTO caregivers(user_id,name,email) VALUES ($1,'Friend',$2)", [id, address]);
+  const blocked = { code: '23514', detail: 'caregiver_self_invite' };
+  for (const address of [email, '  BETTERADEPTS@GMAIL.COM  ']) {
+    await assert.rejects(add(address), blocked);
+  }
+  await assert.rejects(sql('SELECT complete_member_onboarding()'), /Add at least one caregiver/);
+  assert.equal(await scalar('SELECT count(*)::int FROM caregivers WHERE user_id=$1', [id]), 0);
+  assert.equal(await scalar('SELECT onboarding_completed_at FROM profiles WHERE id=$1', [id]), null);
+
+  await add('friend@example.test');
+  await sql('SELECT complete_member_onboarding()');
+  assert.ok(await scalar('SELECT onboarding_completed_at FROM profiles WHERE id=$1', [id]));
+  await assert.rejects(add(email), blocked);
+  await assert.rejects(sql('UPDATE caregivers SET email=$1 WHERE user_id=$2', [email, id]), blocked);
+  assert.equal(await scalar('SELECT email FROM caregivers WHERE user_id=$1', [id]), 'friend@example.test');
+});
+
+test('a saved invitation matching the current account cannot finish setup or be resent', async () => {
+  const owner = await user({ monitoring: false });
+  const link = await invite(owner, { email: 'friend@example.test' });
+  await db.exec('RESET ROLE');
+  await sql('UPDATE profiles SET onboarding_completed_at=NULL WHERE id=$1', [owner.id]);
+  await sql("UPDATE auth.users SET email='FRIEND@example.test' WHERE id=$1", [owner.id]);
+  await role('authenticated', owner.id);
+  await assert.rejects(sql('SELECT complete_member_onboarding()'), /Add at least one caregiver/);
+  await assert.rejects(sql('SELECT prepare_caregiver_invite($1)', [link.id]), /your own email/);
+  assert.equal(await scalar('SELECT last_invite_sent_at FROM caregivers WHERE id=$1', [link.id]), null);
+  await invite(owner, { email: 'different@example.test' });
+  await sql('SELECT complete_member_onboarding()');
+});
+
 async function invite(owner, caregiver) {
   await role('authenticated',owner.id);
   return (await sql("INSERT INTO caregivers(user_id,name,email) VALUES ($1,'Synthetic caregiver',$2) RETURNING id,invite_token",[owner.id,caregiver.email]))[0];

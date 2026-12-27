@@ -32,7 +32,7 @@ export default function InviteCaregiverScreen() {
     if (!user || !countKnown || caregivers.isFetching || atCapacity || userRole !== 'user') return;
     setError('');
     try {
-      await save.mutateAsync({ ...details, userId });
+      await save.mutateAsync({ ...details, userId, accountEmail: user.email });
       router.replace('/(tabs)/contacts');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not send the invitation. Please try again.');
@@ -80,6 +80,7 @@ export default function InviteCaregiverScreen() {
 
           {userRole === 'user' && countKnown && !atCapacity && (
             <CaregiverForm
+              accountEmail={user?.email}
               onSubmit={handleSubmit}
               submitLabel="Send invitation"
               submitting={save.isPending}
