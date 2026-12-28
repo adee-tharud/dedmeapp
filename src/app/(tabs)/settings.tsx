@@ -325,9 +325,6 @@ export default function SettingsScreen() {
             </TouchableOpacity>
           </View>
         </View>
-
-        {/* ── Version ───────────────────────────────────────────────────────  */}
-        <Text style={styles.version}>PearTap · v1.0.0</Text>
       </ScrollView>
 
       <Modal
@@ -505,12 +502,6 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: colors.grey[100],
     marginLeft: spacing[5] + rowIconSize + spacing[4],
-  },
-
-  // Version
-  version: {
-    fontSize: fontSizes.xs,
-    color: colors.grey[300],
   },
 
   // Edit Name Modal
