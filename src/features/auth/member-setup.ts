@@ -1,7 +1,7 @@
 import type { SaveCaregiverInput } from '../contacts/caregivers.service';
 import type { OnboardingStatus } from './profile.service';
 
-export type CaregiverSetupInput = Omit<SaveCaregiverInput, 'userId'>;
+export type CaregiverSetupInput = Omit<SaveCaregiverInput, 'userId' | 'accountEmail'>;
 
 interface MemberSetupActions {
   loadCaregivers: () => Promise<readonly unknown[]>;

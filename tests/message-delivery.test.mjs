@@ -766,6 +766,17 @@ const dueInvitations = id => sql('SELECT kind FROM list_due_invitation_reminders
 const claimInvitation = (id, kind) => sql('SELECT * FROM claim_invitation_reminder($1,$2,$3)', [id, kind, welfareSender]);
 const completeInvitation = deliveryId => sql('SELECT complete_invitation_reminder($1)', [deliveryId]);
 
+test('a pending invitation to the current account stops receiving reminders', async () => {
+  const f = await invitationFixture();
+  await ageInvitation(f.id, '49 hours');
+  assert.equal((await dueInvitations(f.id)).length, 2);
+  await db.exec('RESET ROLE');
+  await sql('UPDATE auth.users SET email=$1 WHERE id=$2', [f.caregiverEmail.toUpperCase(), f.owner]);
+  await role();
+  assert.deepEqual(await dueInvitations(f.id), []);
+  assert.deepEqual(await claimInvitation(f.id, 'caregiver_48h'), []);
+});
+
 test('invitation reminders use the current code and send the right emails at 24 and 48 hours', async () => {
   const f = await invitationFixture();
   await ageInvitation(f.id, '23 hours 59 minutes');

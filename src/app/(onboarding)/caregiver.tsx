@@ -104,6 +104,7 @@ export default function CaregiverScreen() {
           {/* ── Form ─────────────────────────────────────────────────────── */}
           {showForm && (
             <CaregiverForm
+              accountEmail={user?.email}
               onSubmit={handleNext}
               submitLabel={finishLabel}
               submittingLabel={finishingLabel}

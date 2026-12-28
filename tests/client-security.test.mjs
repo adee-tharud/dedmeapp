@@ -12,6 +12,7 @@ async function moduleAt(path,modules={},jsx=ts.JsxEmit.React) {
 }
 const {useDraftStore}=await moduleAt('src/features/messages/messages.draft.store.ts');
 const store=useDraftStore;
+const caregiverEmail = await moduleAt('src/features/contacts/caregiver-email.ts');
 
 test('the caregiver watch and welfare detail use the same server-resolved check-in state', async () => {
  const queries = [];
@@ -35,6 +36,7 @@ test('the caregiver watch and welfare detail use the same server-resolved check-
  };
  const welfare = await moduleAt('src/features/welfare-check/welfare-check.service.ts', { '@/lib/supabase': { supabase } });
  const contacts = await moduleAt('src/features/contacts/caregivers.service.ts', {
+  './caregiver-email': caregiverEmail,
   '@/lib/supabase': { supabase }, '@/features/limits/account-limits': {},
   '@/features/welfare-check/welfare-check.service': welfare,
  });
@@ -387,6 +389,7 @@ test('the invite screen recovers from the wrong email and retries the same code 
   refreshUserRole: async () => 'caregiver', refreshOnboardingStatus: async () => 'complete',
  };
  const { CaregiverInviteEmailMismatchError, acceptCaregiverInvite } = await moduleAt('src/features/contacts/caregivers.service.ts', {
+  './caregiver-email': caregiverEmail,
   '@/features/limits/account-limits': {},
   '@/features/welfare-check/welfare-check.service': {},
   '@/lib/supabase': { supabase: { rpc: async (_name, { token_input, caregiver_id }) => {
@@ -713,4 +716,207 @@ test('Expo Router preserves deep link query parameters on a round trip', () => {
 
   const roundTrip = getStateFromPath(getPathFromState(state, config), config);
   assert.deepEqual(roundTrip.routes[0].params, expectedParams);
+});
+
+// Run the screen handlers with native views and the network replaced by test doubles.
+async function mountScreen(path, modules, props = {}) {
+ const state = [], effects = [];
+ let cursor = 0;
+ const react = {
+  createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
+  useState(initial) {
+   const slot = cursor++;
+   if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+   return [state[slot], value => { state[slot] = value; }];
+  },
+  useRef(value) {
+   const slot = cursor++;
+   return state[slot] ?? (state[slot] = { current: value });
+  },
+  useEffect: fn => effects.push(fn),
+  useCallback: fn => fn,
+ };
+ const theme = new Proxy({}, { get: (_, key) => key === Symbol.toPrimitive ? () => 1 : theme });
+ const loaded = await moduleAt(path, {
+  react,
+  'react-native': { StyleSheet: { create: value => value }, Platform: { OS: 'ios' }, Animated: { Value: class {} } },
+  'react-native-safe-area-context': {}, 'react-native-svg': {}, '@expo/vector-icons': {},
+  '@/theme/tokens': theme, '../../theme/tokens': theme, '@/components/ui/Input': {}, '../../components/ui/Input': {},
+  '@/components/ui/ButtonSpinner': {}, '@/components/common': {}, '@/components/contacts/CaregiverForm': {},
+  '@/components/onboarding/FeatureWalkthrough': {}, '@/features/auth/AuthLegalNotice': {},
+  '@/features/auth/useTurnstile': { useTurnstile: () => ({ requestCaptchaToken: async () => 'test' }) },
+  ...modules,
+ });
+ const Screen = loaded.default ?? loaded.CaregiverForm;
+ function find(element, key, value) {
+  if (!element?.props) return;
+  if (element.props[key] === value) return element.props;
+  for (const child of element.props.children.flat()) {
+   const match = find(child, key, value);
+   if (match) return match;
+  }
+ }
+ const read = (key, value) => {
+  cursor = 0;
+  return find(Screen(props), key, value);
+ };
+ const field = label => read('label', label);
+ const button = label => read('accessibilityLabel', label);
+ const press = async label => {
+  const control = button(label);
+  assert.equal(control.disabled ?? false, false);
+  await control.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+ };
+ return { read, field, button, press, effects };
+}
+
+test('signup → OTP → I want care → own email stays in setup, then Circle blocks the same address', async () => {
+ const email = 'betteradepts@gmail.com';
+ const user = { id: 'member', email };
+ let route, pending, session, status = 'incomplete';
+ const calls = [];
+ const navigate = value => { route = typeof value === 'string' ? { pathname: value } : value; };
+ const router = { push: navigate, replace: navigate };
+ const supabase = {
+  auth: {
+   signUp: async input => {
+    assert.equal(input.email, email);
+    calls.push('otp sent');
+    return { data: { user, session: null } };
+   },
+   verifyOtp: async input => {
+    assert.equal(input.email, email);
+    assert.equal(input.token, '123456');
+    assert.equal(input.type, 'signup');
+    session = { user };
+    return { data: { user, session } };
+   },
+  },
+  from: () => ({ update: () => ({ eq: async () => ({}) }) }),
+ };
+ const storage = {
+  getPendingSignup: async () => pending,
+  savePendingSignup: async value => { pending = value; },
+  clearPendingSignup: async () => { pending = undefined; },
+  recordSessionStart: async () => {},
+ };
+ const auth = await moduleAt('src/features/auth/auth.service.ts', {
+  '@/lib/supabase': { supabase }, './session.service': storage, '@/features/notifications': {},
+  '@/features/messages/messages.draft.store': {}, '@/lib/queryClient': {}, './profile.service': {},
+ });
+ const useAuth = () => ({ session, user: session?.user, userRole: 'user' });
+ const limits = await moduleAt('src/features/limits/account-limits.ts');
+ const modules = {
+  'expo-router': { router, useLocalSearchParams: () => route.params, useFocusEffect() {} },
+  '@/features/auth': { ...auth, ...storage, useAuth, setHasRegistered: async () => {},
+   ...await moduleAt('src/features/auth/auth.schema.ts') },
+  '@/features/auth/AuthContext': { useAuth },
+  '../../features/auth/AuthContext': { useAuth },
+  '@/features/auth/signup-verification': await moduleAt('src/features/auth/signup-verification.ts'),
+  '@/features/contacts/caregiver-email': caregiverEmail,
+  '@/features/limits/account-limits': limits,
+ };
+ const signup = await mountScreen('src/app/(auth)/index.tsx', modules);
+ signup.field('Username').onChangeText('Member');
+ signup.field('Email').onChangeText(email);
+ signup.field('Password').onChangeText('FixturePassword1');
+ await signup.press('Create account');
+ assert.equal(route.pathname, '/(auth)/verify-otp');
+ const otp = await mountScreen('src/app/(auth)/verify-otp.tsx', modules);
+ otp.read('textContentType', 'oneTimeCode').onChangeText('123456');
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(route.pathname, '/(onboarding)/role-select');
+ const role = await mountScreen('src/app/(onboarding)/role-select.tsx', modules);
+ role.button('I want care').onPress();
+ await role.effects[0]();
+ await new Promise(resolve => setImmediate(resolve));
+ await role.press('Continue');
+ assert.equal(route.pathname, '/(onboarding)/trusted-circle');
+ const walkthrough = await mountScreen('src/app/(onboarding)/trusted-circle.tsx', modules);
+ walkthrough.read('step', 'trusted-circle').onNext();
+ assert.equal(route.pathname, '/(onboarding)/caregiver');
+
+ const saved = [];
+ const { getAuthRedirect } = await import('../src/features/auth/navigation.utils.ts');
+ const redirect = () => getAuthRedirect({ authenticated: true, isLoading: false, userRole: 'user',
+  hasRegistered: true, onboardingStatus: status, segment: '(onboarding)' });
+ const save = async details => { calls.push('invite'); saved.push(details); };
+ const caregivers = { data: saved };
+ const setupHook = await moduleAt('src/features/auth/useMemberSetup.ts', {
+  ...modules,
+  './AuthContext': { useAuth: () => ({ ...useAuth(), refreshOnboardingStatus: async () => status }) },
+  './member-setup': await import('../src/features/auth/member-setup.ts'),
+  './profile.service': { completeMemberOnboarding: async () => { status = 'complete'; } },
+  '@/features/contacts/caregivers.hooks': { caregiverKeys: { byUser: id => ['caregivers', id] } },
+  '@/features/contacts/caregivers.service': { getCaregivers: async () => saved, saveCaregiver: save },
+  '@tanstack/react-query': {
+   useQuery: options => ({ data: options.select(saved) }),
+   useMutation: options => ({ mutateAsync: options.mutationFn }),
+   useQueryClient: () => ({ fetchQuery: options => options.queryFn(), setQueryData() {} }),
+  },
+ });
+ modules['@/features/auth/useMemberSetup'] = setupHook;
+ modules['@/features/contacts'] = { useCaregivers: () => caregivers, useSaveCaregiver: () => ({ mutateAsync: save }) };
+ async function checkForm(screen, label) {
+  const form = await mountScreen('src/components/contacts/CaregiverForm.tsx', modules, screen.read('submitLabel', label));
+  form.field('Name').onChangeText('Friend');
+  await form.press('Select relationship');
+  await form.press('Friend');
+  for (const address of [email, '  BetterAdepts@GMAIL.com  ']) {
+   form.field('Email').onChangeText(address);
+   assert.match(form.field('Email').error, /your own email/);
+   assert.equal(form.button(label).disabled, true);
+   await form.button(label).onPress();
+  }
+  form.field('Email').onChangeText('friend@example.test');
+  assert.equal(form.field('Email').error, undefined);
+  assert.equal(form.field('Name').value, 'Friend');
+  return form;
+ }
+ const setup = await mountScreen('src/app/(onboarding)/caregiver.tsx', modules);
+ const first = await checkForm(setup, 'Finish setup');
+ assert.equal(redirect(), null);
+ assert.equal(route.pathname, '/(onboarding)/caregiver');
+ assert.deepEqual(calls, ['otp sent']);
+ await first.press('Finish setup');
+ assert.equal(redirect(), '/(tabs)');
+
+ navigate('/invite-caregiver');
+ const circle = await mountScreen('src/app/invite-caregiver.tsx', modules);
+ const second = await checkForm(circle, 'Send invitation');
+ assert.equal(route.pathname, '/invite-caregiver');
+ assert.deepEqual(calls, ['otp sent', 'invite']);
+ second.field('Email').onChangeText('other@example.test');
+ await second.press('Send invitation');
+ assert.equal(route.pathname, '/(tabs)/contacts');
+ assert.deepEqual(saved.map(row => row.email), ['friend@example.test', 'other@example.test']);
+
+ saved.splice(0, saved.length, { email, status: 'pending' });
+ status = 'incomplete';
+ const resumed = setupHook.useMemberSetup();
+ assert.equal(resumed.caregivers.data.length, 0);
+ await assert.rejects(resumed.completion.mutateAsync(undefined), /Add a caregiver/);
+ assert.equal(redirect(), null);
+});
+
+test('caregiver service blocks a self-invite before lookup and handles a stale account email', async () => {
+ const email = 'member@example.test';
+ const calls = [];
+ const query = {
+  select: () => query, eq: () => query, insert: () => query,
+  maybeSingle: async () => ({ data: null }),
+  single: async () => ({ error: { code: '23514', details: 'caregiver_self_invite' } }),
+ };
+ const { saveCaregiver } = await moduleAt('src/features/contacts/caregivers.service.ts', {
+  './caregiver-email': caregiverEmail,
+  '@/features/limits/account-limits': await moduleAt('src/features/limits/account-limits.ts'),
+  '@/features/welfare-check/welfare-check.service': {},
+  '@/lib/supabase': { supabase: { from: () => { calls.push('query'); return query; } } },
+ });
+ const details = { name: 'Friend', email, userId: 'member' };
+ await assert.rejects(saveCaregiver({ ...details, accountEmail: ' MEMBER@example.test ' }), /your own email/);
+ assert.deepEqual(calls, []);
+ await assert.rejects(saveCaregiver({ ...details, accountEmail: 'old@example.test' }), /your own email/);
+ assert.deepEqual(calls, ['query', 'query']);
 });
