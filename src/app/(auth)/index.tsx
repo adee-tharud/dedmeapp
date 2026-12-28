@@ -167,12 +167,7 @@ export default function SignUpScreen() {
           </View>
 
           {/* ── Email verification hint ───────────────────────────────────── */}
-          <View style={styles.hint}>
-            <View style={styles.hintIcon}>
-              <Text style={styles.hintIconText}>✉</Text>
-            </View>
-            <Text style={styles.hintText}>Next, we&apos;ll verify your email.</Text>
-          </View>
+          <Text style={styles.hintText}>Next, we&apos;ll verify your email.</Text>
 
           {/* ── Error banner ─────────────────────────────────────────────── */}
           {error !== '' && (
@@ -289,24 +284,6 @@ const styles = StyleSheet.create({
   },
 
   // Email hint
-  hint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing[3],
-  },
-  hintIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: radii.md,
-    borderWidth: 1.5,
-    borderColor: colors.brand[200],
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  hintIconText: {
-    fontSize: 14,
-    color: colors.brand[600],
-  },
   hintText: {
     fontSize: fontSizes.sm,
     color: colors.grey[500],

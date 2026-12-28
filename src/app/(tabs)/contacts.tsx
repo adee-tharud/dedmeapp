@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSizes, fontWeights, radii, spacing, shadows } from '@/theme/tokens';
 import { useAuth } from '@/features/auth/AuthContext';
+import { isOwnEmail } from '@/features/contacts/caregiver-email';
 import { useCaregivers, useResendCaregiverInvite, useCancelCaregiverInvite, useRevokeCaregiver } from '@/features/contacts';
 import { ACCOUNT_LIMITS } from '@/features/limits/account-limits';
 import { avatarInitial } from '@/utils';
@@ -230,10 +231,10 @@ export default function ContactsScreen() {
                 );
               }
 
-              const inviteTiming = getInviteTiming(
-                caregiver.last_invite_sent_at,
-                caregiver.invite_expires_at,
-              );
+              const selfInvite = isOwnEmail(caregiver.email, user?.email);
+              const inviteTiming = selfInvite
+                ? 'This invitation uses your own email. Cancel it and invite someone else.'
+                : getInviteTiming(caregiver.last_invite_sent_at, caregiver.invite_expires_at);
               const resendCooldownSeconds = getResendCooldownSeconds(
                 caregiver.last_invite_sent_at,
                 currentTime,
@@ -279,7 +280,7 @@ export default function ContactsScreen() {
                   <View style={styles.inviteFooter}>
                     {inviteTiming && <Text style={styles.inviteTiming}>{inviteTiming}</Text>}
                     <View style={styles.inviteActions}>
-                      <TouchableOpacity
+                      {!selfInvite && <TouchableOpacity
                         style={[
                           styles.inviteAction,
                           styles.resendInviteAction,
@@ -314,7 +315,7 @@ export default function ContactsScreen() {
                             {isCoolingDown ? `Resend in ${resendCooldownSeconds}s` : 'Resend invite'}
                           </Text>
                         )}
-                      </TouchableOpacity>
+                      </TouchableOpacity>}
                       <TouchableOpacity
                         style={[styles.inviteAction, isCancelling && styles.inviteActionDisabled]}
                         accessibilityRole="button"
